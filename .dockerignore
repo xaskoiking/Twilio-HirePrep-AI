@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+docs
+CLAUDE_REVIEW.md
+ANTIGRAVITY_REVIEW.md
+*.wav
+*.log

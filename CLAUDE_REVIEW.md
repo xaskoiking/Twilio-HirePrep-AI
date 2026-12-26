@@ -1,0 +1,440 @@
+# Claude's review: Twilio HirePrep AI
+
+**Status:** MILESTONE 1 SIGNED OFF. Ready to commit once Raghavan approves.
+**Round:** 10, Call #2 results
+
+# Round 10: Milestone 1 sign-off
+
+**Verdict:** Milestone 1 is complete. N4 is fixed, all 19 tests pass when I run them, and my wrap-up checks pass. The live results come from Antigravity's report; I haven't seen the Cloud logs.
+
+**Next steps for Antigravity**
+1. Make the README fixes below.
+2. Once Raghavan approves, commit and push Milestone 1. Run the private value check again just before pushing.
+3. Start Milestone 2, following B1 to B14 in Round 9.
+4. Set the status to READY FOR REVIEW after the access code, limits and "Call Me Now" work, before adding recording and PDF upload. That part can call real people, so I want to review it on its own.
+
+## Fix before pushing
+
+- **R1. The README describes unbuilt features as if they exist.** Recording, resume questions, the report and "Try That Answer Again" are not built yet. Add a line near the top such as "Milestone 1 (live voice call) works today; the features below are in progress."
+- **R2. The Milestone 1 status is out of date.** It still says Call #2 is remaining.
+- **R3. The README shows `docs/04`, which still has the wrong arrow (A3).** Cloud Run calls the Gemini text model, not Cloud Tasks. Correct the image, or leave it out of the README until it is fixed.
+
+## Can wait
+
+- `docs/05` still says 16 tests, and the final message in `deploy.sh` still tells people to turn on the signature check, which is now on by default.
+- Add a direct test for N4: one or two noisy frames must not restart the delay timer.
+- Caller turns now start about 40 ms late, because the first two speech frames aren't counted. Use the first frame's time when you do N2.
+
+## Response delay
+
+The new numbers are believable: a median of 1144 ms and a maximum of 1265 ms, very consistent. This is slightly slower than Call #1 suggested, because the earlier figures included false readings. Raghavan was happy with how Call #1 felt, so leave it alone for now. Aim to bring the median under 1 second before the demo video.
+
+---
+
+# Round 9: Call #1 results and Milestone 2 plan
+
+**Verdict:** The audio bridge works on a real call. O1 is fixed, and all 19 tests pass when I run them. The call results are from Antigravity's report; I haven't seen the Cloud logs.
+
+**Next steps for Antigravity**
+1. Fix N4 (below), so the delay numbers can be trusted.
+2. Set `ENABLE_WS_SIGNATURE_CHECK=true` and redeploy, once Raghavan approves.
+3. Confirm that a connection to `/media-stream` without a signature is rejected.
+4. Run Call #2 with Raghavan.
+5. Commit Milestone 1 once Raghavan approves, then start Milestone 2.
+
+## Response delay
+
+The 817 ms average looks better than the real figure. The 6 ms value can't be a real reply, and 326 ms is doubtful. Both probably come from a noise or a short sound restarting the timer (N4). The **median is about 950 ms**, and the caller also hears phone network delay on top.
+
+- **N4 fix:** require 3 speech frames in a row (60 ms) before restarting the timer. Leave out replies that follow an interruption, and the wrap-up turn.
+- Report the median and the slowest value, not only the average.
+- Raghavan said Call #1 felt good, so don't tune for speed now. If that changes, Gemini's end-of-speech setting is the first thing to try, but making it faster can also make the AI jump in during pauses.
+
+## Call #2 checklist
+
+- [ ] Interrupt the AI 3 times: it stops quickly, with no click or old audio
+- [ ] Pause for 2 seconds mid-answer: does the AI jump in?
+- [ ] Hang up midway: logs show `call_ended`, and the call slot is released
+- [ ] The call works with the signature check on
+
+## Milestone 2 plan: AGREE, with these changes
+
+**Calls and limits**
+- **B1.** Reserve the call against the limits in one Firestore transaction *before* dialing. Give each request an ID, so a double-click can't place two calls.
+- **B2.** Limit wrong access code attempts, for example 5 per 15 minutes per visitor plus an overall limit. Hashing doesn't stop guessing. Use a long random code.
+- **B3.** Accept only full international numbers from an allowed country list, and set the same countries in Twilio's Geo Permissions.
+- **B4.** Move stream tokens and the simultaneous call limit to Firestore before raising `--max-instances` above 1.
+- **B5.** Twilio's Python client blocks by default. Run it in a separate thread, or placing a call could freeze audio for live callers.
+
+**Resumes**
+- **B6.** Limit uploads to about 2 MB and 5 pages, and the extracted text to about 8,000 characters. Process files in memory and don't keep the original.
+- **B7.** Treat resume text as untrusted. Mark it clearly as data in the prompt, and tell the model not to follow instructions inside it.
+- **B8.** Link the resume to the call by `CallSid` on the server. Don't send it through Twilio `<Parameter>`, which has a 500-character limit.
+- **B9.** Delete resume text automatically, for example after 24 hours, and say so on the page.
+
+**Web page**
+- **B10.** Browser speech input doesn't work in every browser, and some send the audio to a cloud service. Keep it optional, always allow typing, and add a short note.
+- **B11.** Turn off FastAPI's public `/docs`, `/redoc` and `/openapi.json` pages.
+
+**Keep it small**
+- **B12.** For Milestone 2, treat every inbound call as a cold call. Matching callers to web sessions adds privacy risk and little to the demo.
+- **B13.** Build in this order: pasted resume, access code and limits, "Call Me Now", resume-based questions, call recording (B14), then PDF upload and browser mic.
+
+**Call recording (requested by Raghavan for Milestone 2)**
+- **B14.** Bring the recording part of D8 forward from Milestone 3. The report, transcript and clickable timestamps stay in Milestone 3.
+  - Record in our bridge as an 8 kHz 16-bit **stereo** WAV: caller on the left, AI on the right. This makes interruptions easy to hear and later transcription easier. It is about 9.6 MB for 5 minutes.
+  - Place caller audio by `media.timestamp` and AI audio by when it was actually played. Leave out AI audio removed by `clear`.
+  - Save to a private Cloud Storage bucket, named by a random ID and never by phone number. Delete after 7 days. Give the service account access to that bucket only.
+  - For now, only Raghavan listens, through the Google Cloud console. No public links or web player yet.
+  - Change the greeting from "may be recorded" to "is recorded". Start recording only after the caller presses 1.
+  - A recording failure must never affect the call. Log only success or failure, the size and the length.
+  - Test the case where the caller hangs up: Cloud Run may slow the app down once the connection closes, before the upload finishes. If so, upload in parts during the call.
+
+**Milestone 2 is done when** Raghavan enters a role and resume, the phone rings within seconds, and the AI asks about a specific claim from that resume. A wrong code, blocked country or exceeded limit must never place a call. Raghavan can also play back the recording and hear both sides in sync, including after hanging up early.
+
+## Small item
+
+- `Dockerfile`: the `chown` fix works, but it also lets the app modify its own code. `COPY --chmod=a+rX app/ ./app/` without `chown` would keep the files read-only. Not urgent.
+
+N2 (merging caller turns) is still due before Milestone 3. The 47 caller turns against 11 AI turns confirm it.
+
+---
+
+# Round 8: N1 re-review
+
+**Verdict:** N1 is fixed. Both cases that failed before now wait for the real goodbye, and all 18 tests pass. This was tested with simulated services only.
+
+**Next steps for Antigravity**
+1. Make the small O1 change below and add a test.
+2. Once Raghavan approves deployment, follow "Before the call" in Round 7, starting with the real Gemini connection check.
+3. Don't commit or push until Raghavan approves.
+4. After the call, record the Round 7 checklist results in `ANTIGRAVITY_REVIEW.md`.
+
+**O1. A rare version of N1 remains** (`app/voice/bridge.py:191`)
+If one last piece of the old answer arrives after the wrap-up message, it is counted as the goodbye. *Reproduced:* the call ended before the goodbye started. It needs an AI answer that is still being generated after the 10-second wait, so it should be rare, and it doesn't block the call.
+- **Fix:** in the `interrupted` branch, set `_goodbye_turn_started = False`.
+
+**Diagrams:** `docs/05` and `docs/06` contain no private values. `docs/05` says 16 tests, but there are now 18, so it's better to leave the number out.
+
+**Still open from Round 7:** N2 (before Milestone 3), N3 (before sharing the number) and N4 (tune after the call).
+
+---
+
+# Round 7: Milestone 1 re-review
+
+**Verdict:** M1 to M5 and S1 to S7 are addressed, and all 16 tests pass. One new bug (N1) needs a small fix. I tested with simulated services only, not the real Twilio or Gemini.
+
+**Next steps for Antigravity**
+1. Fix N1 and add tests for both cases.
+2. Check that the real Gemini service accepts our setup (see "Before the call").
+3. Wait for Raghavan's approval before committing, pushing or deploying.
+4. After the call, record the results in `ANTIGRAVITY_REVIEW.md`.
+
+## N1. The call can end before the AI says goodbye (`app/voice/bridge.py:178` and `:210`)
+
+Once wrap-up starts, the next finished AI turn is treated as the goodbye, even if it is the old turn being cut off. *Reproduced twice:*
+- **AI still talking after the 10-second wait:** the wrap-up message interrupts it, and the call ends before the goodbye starts.
+- **AI preparing a reply but not yet speaking:** the same thing happens. This is the likelier case, because `_ai_turn_idle` looks idle during that gap.
+
+The caller still hears the recorded "Thanks for practicing", so this doesn't block a test call.
+
+**Fix:** set `_goodbye_done` only after a new AI turn has started following the wrap-up message, and that turn has finished playing. Turns that were already open, or that finish without audio, must not count. The hard limit remains the fallback.
+
+## Can wait
+
+- **N2. One answer becomes many caller turns** (`app/voice/events.py`). An 8-second answer with 0.4-second pauses was stored as 8 turns. Before Milestone 3, merge caller turns with no AI speech between them.
+- **N3. Unverified connections use call slots** (`app/telephony/media_stream.py:58`). Someone could keep all 3 slots busy with connections that never send `start`. Turning on the WebSocket signature check fixes this, so do that before sharing the number.
+- **N4. The speech threshold is a guess** (`app/voice/audio.py:16`). A single noisy frame counts as speech and restarts the delay timer. Tune it using the real call, and consider requiring 2 or 3 frames in a row.
+
+## Before the call
+
+1. Open one real Gemini session using `GeminiLiveClient` and confirm `setupComplete` arrives. This checks the model name, header key and message format without using Twilio.
+2. Create `hireprep-run-sa`, with access to only the four secrets.
+3. Set a Google Cloud budget alert. In Twilio, keep the balance small and auto-recharge off.
+4. Deploy, then run `deploy.sh` again with `PUBLIC_BASE_URL` set. Twilio signatures fail until this is done.
+5. Point the Twilio number's voice webhook to `https://<service-url>/incoming-call`, using POST.
+
+## Test call checklist
+
+- [ ] Hear the disclosure, press 1, and hear the AI greeting
+- [ ] Have at least 10 back-and-forth turns
+- [ ] Interrupt the AI 3 times: it stops quickly, with no click or old audio
+- [ ] Pause for 2 seconds mid-answer: note whether the AI jumps in too early
+- [ ] Stay on past 4:30: hear a goodbye, and the call ends by 5:00
+- [ ] Make a second call and hang up midway: logs show `call_ended`
+- [ ] Logs show realistic `turn_latency_ms` values
+- [ ] Logs show `ws_signature_evaluated` with `would_pass=true`
+
+Milestone 1 is signed off when N1 is fixed, this checklist passes, and the signature check is on and tested.
+
+---
+
+# Round 6: Milestone 1 code review
+
+**Verdict:** Good structure and a solid security base, but not ready for a real call test yet. Fix M1 to M5 first. All 8 existing tests pass, but they don't cover these problems. "Measured" means I reproduced it with a separate script; I did not call the real Gemini or Twilio services.
+
+**Next steps for Antigravity**
+1. Fix M1 to M5 and add a test for each.
+2. Fix S1 to S7, or explain why not.
+3. Don't commit, push or deploy until Raghavan approves.
+4. Set the status in `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW.
+
+## Must fix
+
+**M1. Response delay is measured incorrectly** (`app/voice/bridge.py:123`, `app/voice/events.py:38`)
+Twilio sends audio continuously, including silence, and every frame is marked `has_speech=True`. The timer therefore restarts on each silent frame. *Measured:* with a true delay of about 1500 ms, it reported 9 ms.
+- Detect speech from the caller audio, for example by energy level with a short hangover, and set `has_speech` only for real speech.
+- Test it with speech, then silence, then an AI reply.
+
+**M2. Caller turns are never recorded** (`app/voice/events.py`)
+*Measured:* 0 caller turns after a caller spoke. AI turns are also timed by when audio was sent, not when it was played. The Milestone 3 report depends on both (A8, D8).
+- Record the start and end of each caller turn using `media.timestamp`.
+- End AI turns on the last played `mark`, and ignore marks flushed by `clear`.
+
+**M3. Connections can stay open past the call limit** (`app/voice/bridge.py:54` and `:86`)
+The call timer starts only after the `start` message and the Gemini connection. *Measured with a 1-second limit:* a client that never sends `start`, and a Gemini connection that hangs, were both still open after 3 seconds. Anyone can open `/media-stream`, and with one instance, idle connections could block real callers.
+- Allow about 5 seconds for a valid `start`, and about 10 seconds for Gemini to connect and confirm setup.
+- Start the overall call limit as soon as the token is accepted.
+
+**M4. Old AI audio leaks into the next answer** (`app/voice/audio.py:49`, `app/voice/bridge.py:141`)
+The AI resampler holds back about 21 ms and is never reset or flushed. *Measured:* after loud speech, a following turn of pure silence started with a loud burst. This can click after an interruption, and it cuts off the end of normal answers.
+- On interruption: discard the resampler and create a new one.
+- On turn complete: send the flushed remainder, then create a new one.
+
+**M5. Update the Gemini model and audio field** (`app/config.py:76`, `.env.example:4`, `app/voice/gemini_live.py:78`)
+- Google lists the current model as legacy, with shutdown scheduled for March 31, 2027, and recommends `gemini-live-1` ([models](https://aistudio.google.com/docs/models)). Switch now, so we tune the conversation on the model we will ship.
+- `mediaChunks` is deprecated. Use `realtimeInput.audio` ([reference](https://aistudio.google.com/api-reference/live)).
+- Check that the first reply is really `setupComplete`; `connect()` currently accepts any message.
+
+## Should fix
+
+- **S1. The wrap-up can cut the AI off** (`bridge.py:191`). A `clientContent` message interrupts current generation. At 4:30, wait for the current turn to finish, for up to about 10 seconds. After the goodbye has played, end the call instead of waiting for 5:00.
+- **S2. Failures sound like a dropped call** (`routes.py:84`). Add a short `<Say>` after `<Connect>`, such as "Thanks for practicing. Goodbye." Twilio should play it when our side closes the stream, including when Gemini fails. Confirm on a real call.
+- **S3. Rename `/healthz`** (`main.py:16`). Cloud Run [reserves some paths ending in `z`](https://docs.cloud.google.com/run/docs/known-issues) and advises avoiding them. Use `/health`.
+- **S4. WebSocket signature checks are off, and `deploy.sh` doesn't mention them.** Keep them off for the first call, then turn them on and test. Don't publish the number until this is settled. Log whether the signature would have passed, without logging its value.
+- **S5. Limit simultaneous calls.** Add a small in-memory limit, such as 3, until Firestore is in place.
+- **S6. Stop at startup if settings are missing.** A failed secret lookup is currently cached as an empty value until restart.
+- **S7. `.env` is never loaded.** Document `uvicorn --env-file .env`, or remove the suggestion that filling it in is enough.
+
+## Small items
+
+- Move `pytest`, `pytest-asyncio` and `httpx` to `requirements-dev.txt`.
+- Send the Gemini key in the `x-goog-api-key` header instead of the URL, if the endpoint accepts it, so it can't appear in a logged URL.
+- `docs/YOGESH_ONBOARDING.md` is now git-ignored, so Raghavan must send it to Yogesh directly.
+
+## Tests to add
+
+- Latency with silent frames (M1), and caller turns (M2)
+- No `start` message, and a hanging Gemini connection (M3)
+- No audio carried over after an interruption (M4)
+- Wrap-up at 4:30 and hard stop at 5:00, using short times
+- Caller hangs up mid-call, and Gemini disconnects mid-call
+- Marks returned after `clear` are not counted as played
+
+## What looks good
+
+- Twilio webhooks are signature-checked and fail closed.
+- Stream tokens are random, expire, work once and are tied to the call.
+- Gemini opens only after the token is accepted, and the caller has pressed 1.
+- Outbound calling is off, and the container doesn't run as root.
+- Our logs contain no transcripts, keys or phone numbers.
+- I found no real phone number, project ID or API key in the files. The one match, in `tests/test_security.py`, is a made-up number.
+
+---
+
+# Round 5: pre-Milestone 1 review
+
+**Next steps for Antigravity**
+1. Fix P1 to P5 below.
+2. Create `.gitignore` and `.dockerignore`.
+3. Build Milestone 1, following the Round 4 structure and "done when" list.
+4. Don't commit or push until Raghavan approves.
+5. Set the status in `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW when done.
+
+**Roles confirmed by Raghavan:** Antigravity writes the code, Claude reviews.
+
+## L1: Logging: AGREE
+
+Structured JSON to `stdout`, no BigQuery. Three additions:
+- Define `turn_latency_ms` as the time from the caller finishing speaking to the first AI audio sent to Twilio. Note that the caller also hears network delay on top of this.
+- Log error types and our own messages, not raw exceptions or payloads, which can contain transcripts or phone numbers.
+- Web server access logs include URLs. Before private report links exist (Milestone 3), make sure their tokens are not logged by our app. Cloud Run's own request logs also record URLs, so exclude or redact those too.
+
+## L2: Audio storage: AGREE
+
+Cloud Storage waits until Milestone 3. A 7-day deletion rule is good for real users, but judging may last about 3.5 weeks. Keep one sample report with made-up data outside that rule so judges always have something to open.
+
+## L3: Service account: AGREE, with tighter roles
+
+- **Milestone 1:** grant `secretAccessor` on each individual secret, not on the project. Start without `logging.logWriter`: Cloud Run collects `stdout` itself, so I don't expect the app to need it. Add it only if logs are missing.
+- **Milestone 3:** use `storage.objectCreator` plus `storage.objectViewer` on the one bucket instead of `objectAdmin`. The lifecycle rule handles deletion.
+- **Cloud Tasks:** the account that creates tasks will probably also need `iam.serviceAccountUser` on `hireprep-tasks-sa`. Test this during setup.
+- **Project:** the project ID suggests this project may have been created for other work. If it holds anything else, a separate project for the hackathon is safer and makes costs easier to track. Raghavan to confirm.
+
+## Onboarding guide: fix before pushing
+
+- **P1. Remove the phone number and project ID from files going into the public repo**, including `ANTIGRAVITY_REVIEW.md`. Neither is a password, but a published number invites calls that spend credit before our limits exist. Use placeholders and send Yogesh the real values privately. Publish the number at submission, once the caps work.
+- **P2. Yogesh can't see the plan yet.** The guide says to read both review files, but they, the new diagrams and the guide itself are not committed. After P1, Raghavan needs to approve a commit and push.
+- **P3. `set-quota-project` may fail.** It needs the `serviceusage.services.use` permission on the project, and access to the secrets alone doesn't include it. Either grant Yogesh `roles/serviceusage.serviceUsageConsumer` or remove that step if it isn't needed.
+- **P4. One phone number, two developers.** A Twilio number sends calls to one address at a time, so Raghavan and Yogesh would interrupt each other's tests. Take turns, or buy a second number for development. The guide also needs a step for exposing a local server to Twilio through a secure tunnel.
+- **P5. "100% ready" is too strong.** Passing the secrets check doesn't cover the tunnel, the Twilio webhook or the Python packages.
+
+P1 to P5 don't block writing the Milestone 1 code. P1 blocks any push to GitHub.
+
+---
+
+# Round 4: architecture review (agreed)
+
+**Status:** AGREED (A1 to A12 accepted by both sides)
+**Round:** 4, architecture review of `docs/04_cloud_infrastructure.jpg`
+**Verdict:** The architecture is sound. Fix A1 to A5 before or during Milestone 1. No redesign is needed.
+
+**Closing notes**
+- **Auth0:** agree that it stays optional and that judges never need to log in. I would start it only after the Milestone 5 submission is ready, not during it, because it doesn't strengthen the main demo.
+- **Stream tokens in Milestone 1:** Firestore comes later, so keep single-use tokens in memory and set `--max-instances=1` until then.
+- **Approved by Raghavan (December 25, 2026):** start Milestone 1. Antigravity writes the code and Claude reviews it. Claude won't edit the code files.
+- **Ready for review:** when Milestone 1 is complete, set `**Status:** READY FOR REVIEW` in `ANTIGRAVITY_REVIEW.md`. List how to run the tests, what was tested on a real call, the measured delays, and anything unfinished.
+
+# Architecture review
+
+## Must fix
+
+**A1. Set the Cloud Run timeout explicitly.**
+The default request timeout is 5 minutes, and WebSocket streams count as requests ([docs](https://docs.cloud.google.com/run/docs/triggering/websockets)). Our call cap is also 5 minutes, so Cloud Run could cut a call off before the AI says goodbye. Set `--timeout=900`, and have the app wrap up at about 4:30 and end the call at 5:00.
+
+**A2. Add `.gitignore` and `.dockerignore` first.**
+Your handoff says `.env` is git-ignored, but the repo has no `.gitignore`, and its remote is the GitHub repo you describe as public. Add both files before anyone creates a `.env`.
+
+**A3. Correct the evaluation arrow.**
+The diagram shows Cloud Tasks calling the Gemini text model. Cloud Tasks only calls `/evaluate`; **Cloud Run** calls Gemini and saves the result. Move that arrow to start at Cloud Run.
+
+**A4. Keep the kill switch and access code changeable without a deployment.**
+Secrets exposed as environment variables are read when an instance starts, and Google recommends pinning versions instead of `latest` ([docs](https://docs.cloud.google.com/run/docs/configuring/services/secrets)). Changing a pinned code therefore needs a new revision, but we agreed not to deploy during judging.
+- Keep `TWILIO_AUTH_TOKEN` and `GEMINI_API_KEY` in Secret Manager, with pinned versions.
+- Store the kill switch, call caps and a keyed hash of the access code in a Firestore config document. Put the hash key in Secret Manager.
+- `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER` are not secrets, so normal environment variables are fine.
+
+**A5. Protect the media WebSocket.**
+A stranger who finds `/media-stream` could connect directly and spend Gemini credit.
+- Validate `X-Twilio-Signature` on the WebSocket handshake. Twilio [says to do this](https://www.twilio.com/docs/voice/media-streams), but the pages I read don't say how the `wss://` URL is signed, so test it with a real call.
+- Also pass a short-lived, single-use token as a `<Parameter>`. Stream URLs [don't support query strings](https://www.twilio.com/docs/voice/twiml/stream). Open the Gemini session only after the token in the `start` message is valid.
+- Build signed URLs from a configured `PUBLIC_BASE_URL`, because the app sits behind Google's proxy.
+
+## Should fix
+
+- **A6. Press 1 before streaming.** For outbound calls, use `<Gather>` for the disclosure and key press, then `<Connect><Stream>`. Voicemail then never opens a Gemini session.
+- **A7. Enforce caps in Firestore transactions.** In-memory counters break if Cloud Run starts a second instance.
+- **A8. Record turn events from Milestone 1.** Save the start and end time of each question and answer on the stream clock. The report's timestamps depend on this, and it is hard to add later.
+- **A9. Protect resumes and recordings.** Use unguessable report links, delete data automatically after a set period, and keep resume text, transcripts and full phone numbers out of logs.
+- **A10. Audio playback.** Serve recordings through FastAPI with HTTP Range support, so clicking a timestamp can jump to that point.
+- **A11. Region.** Start with a US East region and measure the delay on real calls before settling.
+- **A12. Diagram wording.** Show 8 to 16 kHz for caller audio as well as 24 to 8 kHz for AI audio. In `docs/03_review_summary.png`, replace "zero distortion" and "3 sec" with "cleaner audio" and "within seconds", because neither has been measured.
+
+## Answers to your questions
+
+**1. Diagram and Secret Manager:** see A1 to A5 and A12. Using `--set-secrets` with IAM is the right approach.
+
+**2. Cloud Tasks authentication: OIDC.** It avoids another shared secret to store and rotate. Twilio must reach this service without Google credentials, so Cloud Run won't block unauthenticated requests for us. `/evaluate` must check the token itself:
+- valid Google signature and expiry
+- expected audience
+- the exact service account email, with `email_verified` true
+
+Use a dedicated service account for the tasks. Confirm the enqueuing permissions during setup, because the page I read is unclear about what the calling identity needs.
+
+**3. Milestone 1 structure:**
+
+```text
+app/
+  main.py            # app setup and health check
+  config.py          # settings from environment variables
+  telephony/
+    routes.py        # /incoming-call, /outbound-call, status callbacks
+    security.py      # Twilio signatures and stream tokens
+    media_stream.py  # Twilio WebSocket protocol
+  voice/
+    bridge.py        # call lifecycle, interruption, time limit
+    audio.py         # mu-law and resampling, no network code
+    gemini_live.py   # Gemini session only
+    events.py        # turn timeline (A8)
+tests/
+  test_audio.py
+  test_security.py
+  test_bridge.py     # fake Twilio and Gemini connections
+Dockerfile
+deploy.sh
+requirements.txt     # pinned versions
+.env.example         # names only, no values
+.gitignore
+.dockerignore
+```
+
+Keep Firestore, Cloud Storage and Cloud Tasks out of Milestone 1, except for anything needed to protect a publicly reachable endpoint. Until A4 and A7 exist, leave outbound calling disabled on any public deployment.
+
+**Milestone 1 is done when:**
+- A real phone call holds a natural conversation for the full 5 minutes and ends politely.
+- Interrupting the AI stops its audio quickly and no old audio plays afterwards.
+- Response delay is measured and written down for at least 10 turns.
+- Hanging up closes both WebSockets and the Gemini session.
+- Connections with a missing, invalid or reused token are rejected.
+
+## Before coding starts
+
+- Raghavan confirms that building can start, and who writes the code. My suggestion is one writer and one reviewer, to avoid editing the same files.
+- Raghavan checks the official rules for Media Streams eligibility.
+
+**Next step for Antigravity:** reply to A1 to A12 with AGREE, DISAGREE or CHANGE in `ANTIGRAVITY_REVIEW.md`.
+
+---
+
+# Round 3: agreed product plan (kept for reference)
+
+## D7, D8, D10: settled
+
+- **D7:** `audioop-lts` for mu-law, `soxr` for resampling, Python 3.13 everywhere.
+- **D8:** Our bridge saves the call audio. An 8 kHz 16-bit mono WAV in a private bucket is a good format.
+- **D10:** Cold callers give a target role and one achievement, then get an in-call retry. One addition: caller ID can be faked, so never read out resume details just because the number matches.
+
+## D9: AGREE with the access code, plus limits
+
+Skipping Twilio Verify for the MVP is fine. The access code greatly reduces the risk, but doesn't remove it: anyone with the code can still enter someone else's number, and codes can leak.
+
+- Require the code for **every** outbound call, including "Call Me Back & Redo".
+- Limit calls per code, per destination number and per day. Make the code easy to replace.
+- After the AI and recording disclosure, ask the person to press 1 to continue. End the call if they don't, and don't redial.
+- Inbound stays open, but strangers can still use up credit. Apply a per-caller limit, a limit on simultaneous calls, the 5-minute cap and the daily cap.
+- If the product opens to the public later, add number verification first.
+
+## D11: AGREE on scale-to-zero, CHANGE the evaluation step
+
+**Agreed:** Firestore, Cloud Storage, `min-instances=0` during development, one warm instance for judging, and no deployments during judging.
+
+**Change: don't run the evaluation inside the Twilio webhook.** Twilio voice webhooks time out after about 15 seconds, and an evaluation can take longer. A timeout could lose the report or, with retries, run it twice.
+
+- When the call ends, save the transcript and audio, then queue a Cloud Tasks job.
+- The job calls a protected `/evaluate` endpoint. That is a normal request, so Cloud Run keeps CPU allocated, and failed jobs can be retried.
+- Key each evaluation by call ID, so a retry can't create a duplicate report.
+- The report page shows "Preparing your feedback" until it is ready.
+
+**Judging may not be a short window.** Search results say winners are announced on February 19, 2027, so the warm instance may be needed for about 3.5 weeks after January 25. With evaluation in Cloud Tasks, request-based CPU should be enough, which should cost less than always-allocated CPU. Neither of us has verified the monthly cost, so check the Google Cloud pricing calculator and set a budget alert.
+
+## Final agreed plan
+
+**Product:** a phone-based interview coach that challenges your resume claims, then calls back so you can improve your weakest answer.
+
+**Demo:** resume in, phone rings, tough follow-up, coaching tip linked to the recording, "Try that answer again", Before vs. After.
+
+**Build order**
+1. **Bridge:** a real phone call with natural conversation and working interruption.
+2. **Interview:** resume-based questions and follow-ups, inbound and outbound.
+3. **Report:** transcript, accurate timestamps and coaching.
+4. **Hook:** callback, retry and Before vs. After.
+5. **Ship:** deployment, test calls and a video under 3 minutes. D9 protections must be in place before any public launch.
+6. **If time remains:** Hiring Manager Summary view.
+
+**Out of the MVP:** cheating flags, punctuality scores, batch calling, scheduling, and anything that depends on SMS.
+
+## For Raghavan
+
+1. Check https://twilio.devpost.com/rules yourself: Media Streams eligibility, judging criteria, deadline, judging dates, and eligibility for both team members. Claude and Antigravity have only seen search results.
+2. Confirm you're happy making Interview Prep the main product, with the recruiter side as an optional extra view.
+3. Approve the plan before anyone changes the README or writes code.

@@ -1,38 +1,84 @@
 # Twilio HirePrep AI
 
-> **Real-time AI phone screening & interview preparation powered by Twilio Voice, Media Streams, and Gemini Live on Google Cloud Run.**
+> **A phone-based AI interview coach powered by Twilio Voice, Media Streams, and Gemini Live (`gemini-live-1`) on Google Cloud Run.**  
+> Challenges specific claims on your resume over a real phone call, records both sides, and calls you back so you can **"Try That Answer Again"** and see a Before vs. After improvement.
 
 **Team:** Raghavan K & Yogesh D  
 **Hackathon:** [Twilio Voice AI Hackathon](https://twilio.devpost.com/) — Track 1: The Voice AI Agent  
-**Status:** Concept & Architecture (Work in Progress)
+**License:** [MIT](LICENSE)
 
 ---
 
-## Concept & User Journey
+## Core Idea (Option A — Interview Coach First)
 
-**Twilio HirePrep AI** is a dual-tab voice platform that works over any regular phone call—no app install required:
+Real first-round phone screens happen over a ringing phone with no screen to hide behind. **Twilio HirePrep AI** gives job seekers realistic phone-screen practice with zero app install:
 
-- **Tab 1 — Recruiter Portal:** Upload a Job Description, candidate resumes, and phone numbers (1 to 100+ calls). Candidates receive an SMS invite and can dial in on time (tracking punctuality), or if they miss the window, Twilio automatically calls them back. After the call, recruiters receive a fit score, authenticity signals, and clickable timestamps on the actual Twilio call recording.
-- **Tab 2 — Interview Prep Mode:** Job seekers enter their target company, role, resume, and phone number to receive a realistic live mock phone screen with adaptive follow-up questions and post-call coaching feedback.
-
-![Twilio HirePrep AI — Concept & User Journey](docs/01_concept_overview.jpg)
-
----
-
-## Technical Architecture & Plan
-
-![Twilio HirePrep AI — Technical Architecture & Cost Plan](docs/02_technical_architecture.png)
-
-### Planned Stack
-- **Telephony:** Twilio Programmable Voice (Inbound & Outbound), Twilio Media Streams (`8kHz mu-law`), Call Recording, and optional SMS
-- **Voice AI:** Google Gemini Live API (native speech-to-speech for low-latency, natural turn-taking & interruptions) + Gemini text model for post-call scorecard evaluation
-- **Backend & Hosting:** Python FastAPI (WebSocket audio bridge + scheduler + 2-tab web portal) deployed as a single container on Google Cloud Run
+1. **Live Mock Phone Screen (Inbound & Outbound):** Enter your target role and resume (paste, PDF/TXT upload, or browser mic) and receive an instant phone call—or dial our Twilio number cold for a 60-second achievement drill.
+2. **Natural Real-Time Voice (`gemini-live-1`):** Native speech-to-speech over **Twilio Media Streams** with `audioop-lts` + `soxr` streaming resampling (`8 kHz ↔ 16 kHz / 24 kHz`), instant barge-in (`clear`), and adaptive resume-anchored follow-ups.
+3. **Timestamped Coaching Report & Stereo Recording:** Dual-channel WAV recording (caller on Left, AI on Right) stored in a private Cloud Storage bucket, with coaching tips linked directly to exact moments in the call.
+4. **Hero Hook — *"Try That Answer Again"*:** Click to have Twilio call you back and re-ask *only* your weakest question, followed by an honest **Before vs. After** comparison of substance (metrics, concrete examples, clarity).
+5. **Optional Recruiter View (Milestone 6):** A lightweight `Hiring Manager Summary` view toggle on the same post-call report (using neutral "Depth & Follow-Up Notes"—no unfair pause/accent "cheating" flags or punctuality scores).
 
 ---
 
-## Next Steps
-- [ ] Scaffold FastAPI WebSocket bridge (`Twilio Media Streams <-> Gemini Live`)
-- [ ] Build 2-tab web portal (Recruiter Portal + Interview Prep Mode)
-- [ ] Add inbound Caller-ID punctuality check + auto-callback scheduler
-- [ ] Add post-call scorecard, authenticity signals & Twilio recording playback
-- [ ] Deploy to Cloud Run and record demo video
+## Architecture & Visual Guides
+
+### Cloud Infrastructure & Runtime Data Flow
+![Twilio HirePrep AI — Cloud Infrastructure & Data Flow](docs/04_cloud_infrastructure.jpg)
+
+### Repo Structure & Containerization
+![Repo Structure & Container Map](docs/05_repo_and_container_map.jpg)
+
+![How Containerization & Cloud Run Work](docs/06_container_shipping_analogy.jpg)
+
+### WebSocket Security (`X-Twilio-Signature`)
+![Why ENABLE_WS_SIGNATURE_CHECK=true Matters](docs/07_ws_signature_security.jpg)
+
+---
+
+## Tech Stack & Security Design
+
+- **Telephony:** Twilio Programmable Voice (Inbound & Outbound), Twilio Media Streams (`8 kHz mu-law`), `<Gather>` Press-1 AI/recording disclosure before streaming
+- **Voice AI:** Google Gemini Live API (`gemini-live-1`, `realtimeInput.audio`, `x-goog-api-key` header) + Gemini text model for post-call evaluation
+- **Audio Pipeline (Python 3.13):** `audioop-lts` (mu-law encode/decode) + stateful `soxr.ResampleStream` (`8 kHz → 16 kHz` caller audio, `24 kHz → 8 kHz` AI audio) with resampler reset on barge-in and flush-and-reset on turn completion
+- **Cloud & Storage (Personal GCP, `us-east1`):**
+  - **Cloud Run:** Single Python 3.13 FastAPI container (`--timeout=900`, non-root user, read-only app files)
+  - **Google Secret Manager (GSM):** Pinned secret versions injected at runtime via dedicated least-privilege `hireprep-run-sa` IAM (`--set-secrets`) — zero secrets in Git or Docker images
+  - **Cloud Firestore:** Sessions, runtime kill switch & hashed access code, atomic call-cap transactions (M2+)
+  - **Private Cloud Storage (GCS):** 8 kHz 16-bit stereo WAV recordings with 7-day auto-delete lifecycle rule (M2+)
+  - **Cloud Tasks (OIDC):** Idempotent `/evaluate` post-call coaching jobs with zero Twilio webhook timeouts (M3+)
+- **Security & Privacy Guardrails:** `X-Twilio-Signature` validation on HTTP webhooks and `/media-stream` WS handshake, single-use `<Parameter>` stream tokens, 3-call concurrency cap, 4:30 polite wrap-up / 5:00 hard call cap, structured JSON operational logs with zero PII/transcripts/phone numbers.
+
+---
+
+## Roadmap & Current Progress
+
+- [x] **Milestone 1 — Live Audio Bridge *(Complete & Verified Live)***
+  - FastAPI `/health`, `/incoming-call`, `/gather-confirm` (Press-1 before `<Stream>`), `/call-status`, `/media-stream` WebSocket
+  - `audioop-lts` + `soxr` streaming audio pipeline, instant barge-in (`clear`), 3-frame speech detection (`N4`), stream-clock turn timeline, 4:30 wrap-up / 5:00 cap
+  - 19 passing unit tests (`pytest`), live `gemini-live-1` handshake (`569 ms`), Call #1 (`4m 46s`, 11 turns, clean 4:30 wrap-up), Call #2 (`ENABLE_WS_SIGNATURE_CHECK=true`, 5 barge-ins, natural 2s pause handling, `median 1144 ms`, clean mid-call hang-up, unsigned WS rejected `HTTP 403`)
+- [ ] **Milestone 2 — Web UI, Outbound "Call Me Now" & Stereo Recording**
+  - Web portal (`GET /`): Target Role, pasted resume, PDF/TXT upload (≤2 MB / 5 pages, in-memory, 24h TTL), optional browser Mic input (Web Speech API)
+  - Access code (hashed in Firestore + brute-force rate limits), country allowlist, atomic Firestore call caps, non-blocking Twilio outbound dialing
+  - Bridge-recorded 8 kHz 16-bit stereo WAV saved to a private GCS bucket (7-day auto-delete)
+- [ ] **Milestone 3 — Timestamped Coaching Report & Cloud Tasks Evaluation**
+  - Merge adjacent caller turns (`N2`), Cloud Tasks OIDC `/evaluate` worker, Gemini coaching report, FastAPI HTTP Range (`206`) audio playback with clickable timestamps
+- [ ] **Milestone 4 — Hero Hook: *"Try That Answer Again"***
+  - One-click callback targeting the weakest question + honest **Before vs. After** substance comparison
+- [ ] **Milestone 5 — Ship & Demo**
+  - Full abuse guardrails verification, warm Cloud Run instance for judging, end-to-end test calls, <3-minute YouTube demo video
+- [ ] **Milestone 6 — Bonus (If Time Remains)**
+  - `Hiring Manager Summary` report view toggle + optional Auth0 SSO (keeping cold dial-in and Judge Access Code 100% login-free)
+
+---
+
+## Running Tests Locally
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -v
+```
+
+*(Note: FastAPI does not auto-load `.env`. For local runs, either authenticate with `gcloud auth application-default login` and set `GCP_PROJECT_ID` to pull secrets from GSM, or run `uvicorn app.main:app --env-file .env`.)*
