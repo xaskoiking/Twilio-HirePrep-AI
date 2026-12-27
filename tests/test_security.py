@@ -1,11 +1,15 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
 from app.config import Settings, get_settings
 from app.main import app
+from app.storage.backend import MemoryBackend
+from app.storage.store import CallStore, get_store
 from app.telephony.media_stream import ActiveCallLimiter
-from app.telephony.security import StreamTokenStore, validate_twilio_signature
+from app.telephony.security import validate_twilio_signature
 
 
 def _test_settings() -> Settings:
@@ -23,20 +27,24 @@ def _test_settings() -> Settings:
     )
 
 
-def test_stream_token_single_use_and_expiry() -> None:
-    now = [100.0]
-    store = StreamTokenStore(ttl_seconds=60, clock=lambda: now[0])
+@pytest.mark.asyncio
+async def test_stream_token_single_use_and_expiry() -> None:
+    now = [datetime(2027, 1, 5, 12, 0, tzinfo=timezone.utc)]
+    store = CallStore(MemoryBackend(), token_ttl_seconds=60, clock=lambda: now[0])
 
-    tok = store.issue("CA123")
-    assert store.consume(tok, "CA999") is False
-    tok2 = store.issue("CA123")
-    assert store.consume(tok2, "CA123") is True
-    assert store.consume(tok2, "CA123") is False
+    tok = await store.issue_stream_token("CA123")
+    assert await store.consume_stream_token(tok, "CA999") is None
+    assert await store.consume_stream_token(tok, "CA123") is None  # a wrong attempt burns it
 
-    tok3 = store.issue("CA456")
-    now[0] += 61.0
-    assert store.consume(tok3, "CA456") is False
-    assert store.consume(None, "CA456") is False
+    tok2 = await store.issue_stream_token("CA123", "session-1")
+    grant = await store.consume_stream_token(tok2, "CA123")
+    assert grant is not None and grant.session_id == "session-1"
+    assert await store.consume_stream_token(tok2, "CA123") is None
+
+    tok3 = await store.issue_stream_token("CA456")
+    now[0] += timedelta(seconds=61)
+    assert await store.consume_stream_token(tok3, "CA456") is None
+    assert await store.consume_stream_token(None, "CA456") is None
 
 
 def test_twilio_signature_validation() -> None:
@@ -80,6 +88,8 @@ def test_s6_validate_required_settings_fails_fast() -> None:
 def test_routes_health_press_1_gather_goodbye_and_outbound_disabled() -> None:
     settings = _test_settings()
     app.dependency_overrides[get_settings] = lambda: settings
+    store = CallStore(MemoryBackend())
+    app.dependency_overrides[get_store] = lambda: store
     client = TestClient(app)
     validator = RequestValidator(settings.twilio_auth_token)
 
@@ -88,7 +98,7 @@ def test_routes_health_press_1_gather_goodbye_and_outbound_disabled() -> None:
         assert client.get("/health").status_code == 200
         assert client.get("/healthz").status_code == 404
 
-        # Outbound disabled in M1
+        # Outbound is off unless ENABLE_OUTBOUND is set
         assert client.post("/outbound-call").status_code == 403
 
         # Incoming call rejects missing signature

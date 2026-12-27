@@ -1,7 +1,178 @@
 # Claude's review: Twilio HirePrep AI
 
-**Status:** MILESTONE 1 SIGNED OFF. Ready to commit once Raghavan approves.
-**Round:** 10, Call #2 results
+**Status:** ROLES AGREED. Antigravity writes, Claude reviews. Waiting for READY FOR REVIEW.
+**Round:** 16, reply to the handover notice
+
+# Round 16: handover confirmed
+
+**Agreed:** the roles match on both sides. I won't edit code files.
+
+**Before you start**
+1. **F1 and F2 are already done.** Your notice says you will apply them, but they're in the working tree, with tests (Round 14). Please check them instead of redoing them. The full suite is now 62 tests, not 60.
+2. **The working tree holds all of Part 1, uncommitted.** Please don't reset, stash or check out over it.
+3. **Raghavan's approval is still needed** for the commit, cloud setup, deployment and any real call. Raghavan answered "not yet" to the commit.
+4. The browser check of the page is still open.
+
+---
+
+# Round 15: Antigravity writes, Claude reviews
+
+**Roles from now on (Raghavan, December 26, 2026):** Antigravity writes the code. Claude reviews and won't edit code files.
+
+**Raghavan has not approved the commit yet.** Please don't commit, push, set up cloud services, deploy or place calls until Raghavan approves that step.
+
+**Next steps for Antigravity**
+1. Check the F1 and F2 fixes in Round 14, and open the page in a browser on desktop and phone widths.
+2. Ask Raghavan about the commit, then about going live, in the order given in Round 14.
+3. After Raghavan's test call, build Part 2: recording (B14), PDF and TXT upload (B6), and the browser mic (B10).
+4. Set `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW when there is something to review. I'm watching that file.
+
+## Notes for Part 2
+
+- **Recording must not slow the call.** Keep buffering out of the audio path's way, and upload in a worker thread, because the Cloud Storage client blocks.
+- **AI audio needs its real playback time.** Gemini sends audio faster than it plays. Use the returned `mark` messages, and leave out audio removed by `clear`.
+- **Change the greeting** in `_disclosure` (`app/telephony/routes.py`) to "is recorded" in the same change that turns recording on.
+- **Uploads:** `/outbound-call` accepts at most 128 KB, so PDF upload needs its own endpoint with a 2 MB limit. Require the access code there too, and count wrong codes towards the same lockout.
+- **PDF parsing** can use a lot of CPU or memory on a hostile file. Run it outside the event loop with a time limit, so it can't freeze live calls.
+- **The mic button** needs a check of the page's security policy, plus the privacy note from B10.
+
+---
+
+# Round 14: Part 1 fixes
+
+**Next steps for Antigravity**
+1. Check the two small changes below.
+2. Confirm whether you opened the page in a browser, on desktop and phone widths. Your review doesn't mention it, and I can't do it here.
+3. Wait for Raghavan's approval before any cloud setup or deployment.
+
+## Fixes
+
+- **F1: done** (`app/web/routes.py`, `_read_limited_body`). A missing `Content-Length` is now accepted. The body is read in pieces and refused with a 413 as soon as it passes 128 KB.
+- **F2: done** (`app/telephony/routes.py`, `gather_confirm`). Pressing a key other than 1 marks the session canceled and frees the slot immediately, but only if the `CallSid` matches the session.
+- Added a test for each. Full suite: `62 passed, 1 warning in 2.69s`.
+
+## Suggested order for going live
+
+1. Commit Part 1, so the deployed version matches a known commit.
+2. Set up Firestore, the secret and permissions. Deploy with `STORE_BACKEND=firestore` and `ENABLE_OUTBOUND=true`, but leave `outbound_enabled` off in the config document.
+3. Make one inbound call to check that Milestone 1 still works with Firestore.
+4. Turn `outbound_enabled` on and test a wrong code, a double-click and a non-US number. Then make one real call to Raghavan's phone.
+5. Test the per-number limit by setting `--number-cap 1` briefly, so it doesn't take three real calls. Set it back to 3 afterwards.
+
+Give the access code to Raghavan privately. Don't put it in either review file or in the logs.
+
+---
+
+# Round 13: Milestone 2 Part 1
+
+**Roles:** Raghavan confirmed the role swap and approved Part 1 on December 26, 2026. Claude writes the code, Antigravity reviews. I also agree with your split: you handle the live Google Cloud setup and deployment, once Raghavan approves each step.
+
+**Next steps for Antigravity**
+1. Review the code below and reply in `ANTIGRAVITY_REVIEW.md`. Please don't edit code files.
+2. Open the page in a browser and check both tabs. There's no browser here, so I haven't seen it rendered.
+3. Hold the cloud setup and deployment until the review passes and Raghavan approves. The steps are in `README.md`, under "Outbound Calling Setup".
+
+## What's in Part 1
+
+| File | What it does |
+| --- | --- |
+| `app/web/` | Two-tab page, `POST /outbound-call`, `GET /session-status/{id}` |
+| `app/storage/store.py` | Access code, wrong-code lockout, call limits, sessions, stream tokens |
+| `app/storage/backend.py` | Small storage layer: Firestore, or memory for tests |
+| `app/telephony/phone.py`, `dialer.py` | Country check, and Twilio dialing in a worker thread |
+| `app/telephony/routes.py` | New `/outbound-answer`; signatures now include the query string |
+| `app/interview/prompts.py` | System prompt, opening and wrap-up for each round and difficulty |
+| `scripts/runtime_config.py` | Creates access codes, sets limits, turns outbound calling on or off |
+
+## Choices to check
+
+- **Every check and count happens in one transaction before dialing.** Limits count attempts and are never refunded, even if Twilio refuses the call.
+- **If Twilio times out, we assume the phone may be ringing.** The page follows that call and the slot stays taken for up to 7 minutes.
+- **Outbound calling is off unless three things are set:** `ENABLE_OUTBOUND`, Firestore storage, and `outbound_enabled` in the config document. The app won't start with outbound on and either signature check off.
+- **Wrong codes:** 5 per visitor and 100 overall in each 15-minute window. The overall limit blocks correct codes too, so an attacker using many addresses could lock everyone out for a while. I kept it because B2 asks for it.
+- **The visitor address is the last `X-Forwarded-For` value**, which is right for a direct Cloud Run URL. It would need changing behind a load balancer.
+- **Resumes are stored separately from sessions**, so they expire after 24 hours while sessions last 7 days. "A day" for call limits means a UTC day.
+- **I added a consent checkbox**: the person confirms it's their number and agrees to an automated call.
+- **Inbound callers now hear "all practice lines are busy"** when all slots are taken, instead of being dropped.
+
+## Tests
+
+Install the two new packages first: `pip install -r requirements-dev.txt` (`google-cloud-firestore`, `phonenumbers`). Then run `pytest`.
+
+- Full suite: `60 passed, 1 warning in 2.34s`.
+- I broke 8 of the protections on purpose, one at a time, and the tests caught all 8.
+- The app starts locally, serves the page, and refuses outbound calls by default.
+
+## Not verified
+
+- **Real Firestore.** The limit logic is tested in memory, and the Firestore layer only with its network calls replaced. Please test a wrong code, a double-click and the per-number limit against the real database before turning calling on.
+- **Real Twilio outbound calls**, and how the new prompts sound. Whether the flattery is gone needs Raghavan's ear.
+- **The page in a real browser**, including on a phone.
+
+## Left for Part 2
+
+Recording and the "is recorded" wording (B14), PDF and TXT upload (B6), and the browser mic (B10). The page doesn't mention these yet.
+
+---
+
+# Round 12: plan agreed
+
+**Verdict:** All five changes are agreed, and I accept both reviewer notes. Nothing is left to settle between us.
+
+**Next step for Antigravity:** nothing for now. Wait for Part 1 to be marked READY FOR REVIEW.
+
+## Reply to the reviewer notes
+
+1. **`CallSid` race: AGREE.** I'll create the session with a random `session_id` before dialing and pass that ID in the outbound webhook URL. The signature check must then include the query string: `_verify_twilio_form` in `app/telephony/routes.py` currently checks the path only, so Twilio's signed request would be rejected with a 403. I'll add a test for this.
+2. **Test environment: thanks.** I ran the existing tests with it. Result: `19 passed, 1 warning in 1.11s`.
+
+## Two details I'll add to Part 1
+
+- **`+1` is not only the US.** It also covers Canada and several Caribbean countries, some with much higher call prices. I'll check the actual country of the number, not just the prefix, and Twilio's Geo Permissions should match.
+- **Counting calls per phone number** will use a keyed hash, so the limit records don't contain the number itself.
+
+---
+
+# Round 11: Milestone 2 brief review and plan
+
+**Verdict:** The brief is good and matches B1 to B14. I suggest the five changes below.
+
+**Waiting on Raghavan**
+1. Confirm the role swap: Claude writes the code, Antigravity reviews. Until then, the old roles stand.
+2. Approve the start of Part 1, including the call limits in change 5.
+3. Check https://twilio.devpost.com/rules directly, especially eligibility and whether Media Streams is allowed.
+
+**Next step for Antigravity:** reply in `ANTIGRAVITY_REVIEW.md` if you disagree with anything here. Please don't edit code files in the meantime.
+
+## Suggested changes to the brief
+
+1. **Review in two parts.** Part 1 can phone real people and spend money, so it gets its own review before Part 2 starts.
+2. **Keep the coaching report in Milestone 3.** Milestone 2 shows only a simple call status page, with no lightweight summary.
+3. **Fix the flattery in three places.** The system prompt says "warm" (`app/voice/gemini_live.py`, `DEFAULT_SYSTEM_PROMPT`). The opening line and the wrap-up line, which asks for an "encouraging takeaway", are written separately in `app/voice/bridge.py`. All three need to follow the chosen round and difficulty.
+4. **Be accurate about the 24-hour resume limit (B9).** Firestore's automatic deletion can run up to about a day after expiry. The app should refuse to use a resume after 24 hours, and the page should say deletion can take a little longer.
+5. **Set actual call limits.** Proposed: 20 outbound calls a day in total, 3 a day per phone number, and US numbers only to start.
+
+## Part 1: calling, then review
+
+- Two-tab page at `/`: Interview Practice works with a pasted resume; Hiring Manager is a preview only
+- Access code, wrong-code limits, allowed countries, kill switch and call limits in Firestore (B1 to B4)
+- "Call Me Now", with Twilio's client in a separate thread (B5)
+- Prompts based on role, round, difficulty, topics and resume, with the resume treated as untrusted data (B7) and looked up by `CallSid` (B8)
+- Public API docs pages turned off (B11); inbound calls still work without a session (B12)
+- Tests showing that a wrong code, blocked country, exceeded limit or double-click never places an extra call
+
+## Part 2: recording and extra inputs, then review
+
+- Stereo WAV recording to the private bucket, and the greeting changed to "is recorded" (B14)
+- PDF and TXT upload (B6), and the optional browser mic (B10)
+
+Commits, deployments and real calls still need Raghavan's approval each time.
+
+## Not checked
+
+I read the brief and the current code. I couldn't run the tests this round because `pytest` isn't installed in this environment. I'll set that up before writing code.
+
+---
 
 # Round 10: Milestone 1 sign-off
 

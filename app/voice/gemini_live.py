@@ -12,14 +12,6 @@ GEMINI_WS_ENDPOINT = (
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 )
 
-DEFAULT_SYSTEM_PROMPT = (
-    "You are Twilio HirePrep AI, a warm, sharp phone-based interview coach. "
-    "Keep your responses concise, natural, and conversational (1-3 sentences at a time) "
-    "as on a real phone screen. Ask the caller what role they are preparing for and one "
-    "project or achievement they are proud of, then ask concrete follow-up questions about "
-    "metrics, trade-offs, and ownership. Stop speaking immediately when interrupted."
-)
-
 
 @dataclass(frozen=True)
 class GeminiEvent:
@@ -42,7 +34,7 @@ class GeminiLiveClient:
         self,
         api_key: str,
         model: str,
-        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        system_prompt: str,
     ) -> None:
         self._api_key = api_key
         self._model = model

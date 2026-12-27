@@ -11,13 +11,15 @@ Handles:
 import asyncio
 import base64
 import json
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
+from app.interview.prompts import COLD_SCRIPT, CallScript
 from app.logging_utils import log_event
-from app.telephony.security import StreamTokenStore
+from app.storage.store import StreamGrant
 from app.voice.audio import AiAudioConverter, CallerAudioConverter, is_speech_mulaw
 from app.voice.events import CallTimeline
 from app.voice.gemini_live import GeminiSessionProtocol
+from app.voice.recorder import StereoCallRecorder
 
 
 class TwilioWebSocketProtocol(Protocol):
@@ -26,31 +28,49 @@ class TwilioWebSocketProtocol(Protocol):
     async def close(self, code: int = 1000) -> None: ...
 
 
+class TokenStoreProtocol(Protocol):
+    async def consume_stream_token(
+        self, token: str | None, call_sid: str | None
+    ) -> StreamGrant | None: ...
+
+
+async def _cold_script(_grant: StreamGrant) -> CallScript:
+    return COLD_SCRIPT
+
+
 class VoiceBridge:
     def __init__(
         self,
         twilio_ws: TwilioWebSocketProtocol,
-        token_store: StreamTokenStore,
-        gemini_factory: Callable[[], GeminiSessionProtocol],
+        token_store: TokenStoreProtocol,
+        gemini_factory: Callable[[str], GeminiSessionProtocol],
+        load_script: Callable[[StreamGrant], Awaitable[CallScript]] = _cold_script,
         max_call_seconds: float = 300.0,
         wrap_up_seconds: float = 270.0,
         start_timeout_seconds: float = 5.0,
         gemini_connect_timeout_seconds: float = 10.0,
         wrap_up_wait_turn_seconds: float = 10.0,
+        script_timeout_seconds: float = 3.0,
+        recorder: StereoCallRecorder | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
         self._twilio_ws = twilio_ws
         self._token_store = token_store
         self._gemini_factory = gemini_factory
+        self._load_script = load_script
+        self._script = COLD_SCRIPT
+        self.grant: StreamGrant | None = None
         self._max_call_seconds = max_call_seconds
         self._wrap_up_seconds = wrap_up_seconds
         self._start_timeout_seconds = start_timeout_seconds
         self._gemini_connect_timeout_seconds = gemini_connect_timeout_seconds
         self._wrap_up_wait_turn_seconds = wrap_up_wait_turn_seconds
+        self._script_timeout_seconds = script_timeout_seconds
 
         self.call_sid: str | None = None
         self.stream_sid: str | None = None
         self.timeline = CallTimeline(clock=clock)
+        self.recorder = recorder
 
         self._caller_conv = CallerAudioConverter()
         self._ai_conv = AiAudioConverter()
@@ -85,7 +105,8 @@ class VoiceBridge:
                 self.stream_sid = start_data.get("streamSid")
                 self.call_sid = call_sid
 
-                if not self._token_store.consume(token, call_sid):
+                self.grant = await self._token_store.consume_stream_token(token, call_sid)
+                if self.grant is None:
                     log_event("ws_token_rejected", severity="WARNING", call_id=call_sid)
                     await self._twilio_ws.close(code=1008)
                     return False
@@ -108,7 +129,21 @@ class VoiceBridge:
         timer_task = asyncio.create_task(self._call_timer(), name="call_timer")
         io_tasks: list[asyncio.Task[Any]] = []
         try:
-            self._gemini = self._gemini_factory()
+            assert self.grant is not None
+            try:
+                self._script = await asyncio.wait_for(
+                    self._load_script(self.grant), timeout=self._script_timeout_seconds
+                )
+            except Exception as exc:
+                # A generic interview is better than a dropped call.
+                log_event(
+                    "script_load_failed",
+                    severity="ERROR",
+                    call_id=self.call_sid,
+                    error_type=type(exc).__name__,
+                )
+
+            self._gemini = self._gemini_factory(self._script.system_prompt)
             try:
                 await asyncio.wait_for(
                     self._gemini.connect(),
@@ -122,10 +157,7 @@ class VoiceBridge:
             if self._stop_event.is_set():
                 return
 
-            await self._gemini.send_text(
-                "The caller has just connected. Greet them warmly in one short sentence and ask "
-                "what role they are preparing for and one project or achievement they want to practice."
-            )
+            await self._gemini.send_text(self._script.opening)
 
             io_tasks = [
                 asyncio.create_task(self._twilio_to_gemini(), name="twilio_to_gemini"),
@@ -164,6 +196,11 @@ class VoiceBridge:
                 ts_ms = int(media.get("timestamp", "0") or 0)
                 if payload_b64:
                     mulaw_bytes = base64.b64decode(payload_b64)
+                    if self.recorder is not None:
+                        try:
+                            self.recorder.add_caller_mulaw(ts_ms, mulaw_bytes)
+                        except Exception:
+                            pass
                     # M1 & M2: Detect real caller speech so silent frames don't reset latency timer
                     has_speech = is_speech_mulaw(mulaw_bytes)
                     self.timeline.record_caller_audio(ts_ms, has_speech=has_speech)
@@ -173,7 +210,12 @@ class VoiceBridge:
             elif event == "mark":
                 mark_name = (msg.get("mark") or {}).get("name", "")
                 if mark_name:
-                    self.timeline.record_mark_received(mark_name)
+                    played = self.timeline.record_mark_received(mark_name)
+                    if played and self.recorder is not None:
+                        try:
+                            self.recorder.commit_ai_mark(mark_name, self.timeline.latest_stream_ms)
+                        except Exception:
+                            pass
                     if not self.timeline.is_ai_speaking:
                         self._ai_turn_idle.set()
                         if self._wrapping_up and self._goodbye_turn_started:
@@ -192,6 +234,11 @@ class VoiceBridge:
                 # M4 & O1: Discard buffered AI audio on barge-in and clear goodbye flag if old turn was cut off
                 self._ai_conv.reset()
                 self._goodbye_turn_started = False
+                if self.recorder is not None:
+                    try:
+                        self.recorder.discard_pending_ai()
+                    except Exception:
+                        pass
                 flushed = self.timeline.record_barge_in()
                 self._ai_turn_idle.set()
                 await self._send_twilio_clear()
@@ -225,6 +272,11 @@ class VoiceBridge:
             return
         self._mark_seq += 1
         mark_name = f"m-{self._mark_seq}"
+        if self.recorder is not None:
+            try:
+                self.recorder.buffer_ai_mulaw(mark_name, mulaw_bytes)
+            except Exception:
+                pass
         latency_ms = self.timeline.record_ai_audio_sent(mark_name)
         if latency_ms is not None:
             log_event(
@@ -279,10 +331,7 @@ class VoiceBridge:
                 self._wrapping_up = True
                 self.timeline.skip_next_ai_latency()
                 log_event("call_wrap_up_triggered", call_id=self.call_sid)
-                await self._gemini.send_text(
-                    "We have about 30 seconds left in this practice call. Please wrap up warmly "
-                    "with one brief encouraging takeaway and say goodbye."
-                )
+                await self._gemini.send_text(self._script.wrap_up)
 
             # End as soon as goodbye finishes playing, or at the hard deadline (S1)
             remaining = max(0.0, deadline - loop.time())

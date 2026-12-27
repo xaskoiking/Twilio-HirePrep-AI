@@ -8,7 +8,8 @@ from typing import AsyncIterator
 import numpy as np
 import pytest
 
-from app.telephony.security import StreamTokenStore
+from app.storage.backend import MemoryBackend
+from app.storage.store import CallStore
 from app.voice.bridge import VoiceBridge
 from app.voice.events import CallTimeline
 from app.voice.gemini_live import GeminiEvent
@@ -141,10 +142,10 @@ def test_m1_m2_timeline_latency_with_silence_caller_turns_and_flushed_marks() ->
 
 @pytest.mark.asyncio
 async def test_bridge_rejects_missing_invalid_and_reused_token() -> None:
-    store = StreamTokenStore(ttl_seconds=60)
+    store = CallStore(MemoryBackend())
     gemini_created = False
 
-    def factory() -> FakeGeminiSession:
+    def factory(_prompt: str) -> FakeGeminiSession:
         nonlocal gemini_created
         gemini_created = True
         return FakeGeminiSession([])
@@ -165,8 +166,8 @@ async def test_bridge_rejects_missing_invalid_and_reused_token() -> None:
         assert ws.closed_code == 1008
         assert gemini_created is False
 
-    valid_token = store.issue("CA1")
-    assert store.consume(valid_token, "CA1") is True
+    valid_token = await store.issue_stream_token("CA1")
+    assert await store.consume_stream_token(valid_token, "CA1") is not None
     ws_reused = FakeTwilioWebSocket([
         {
             "event": "start",
@@ -184,18 +185,18 @@ async def test_bridge_rejects_missing_invalid_and_reused_token() -> None:
 
 @pytest.mark.asyncio
 async def test_m3_timeout_without_start_and_hanging_gemini_connect() -> None:
-    store = StreamTokenStore(ttl_seconds=60)
+    store = CallStore(MemoryBackend())
 
     # Client never sends `start` -> closed after start_timeout_seconds
     ws_idle = FakeTwilioWebSocket([], hang_forever=True)
     bridge_idle = VoiceBridge(
-        ws_idle, store, lambda: FakeGeminiSession([]), start_timeout_seconds=0.05
+        ws_idle, store, lambda _prompt: FakeGeminiSession([]), start_timeout_seconds=0.05
     )
     await asyncio.wait_for(bridge_idle.run(), timeout=1.0)
     assert ws_idle.closed_code == 1008
 
     # Gemini hangs on connect -> closed after gemini_connect_timeout_seconds
-    token = store.issue("CA_HANG")
+    token = await store.issue_stream_token("CA_HANG")
     ws_hang = FakeTwilioWebSocket(
         [
             {
@@ -213,7 +214,7 @@ async def test_m3_timeout_without_start_and_hanging_gemini_connect() -> None:
     bridge_hang = VoiceBridge(
         ws_hang,
         store,
-        lambda: hanging_gemini,
+        lambda _prompt: hanging_gemini,
         gemini_connect_timeout_seconds=0.05,
         max_call_seconds=1.0,
     )
@@ -224,8 +225,8 @@ async def test_m3_timeout_without_start_and_hanging_gemini_connect() -> None:
 
 @pytest.mark.asyncio
 async def test_bridge_audio_barge_in_caller_turns_and_clean_shutdown() -> None:
-    store = StreamTokenStore(ttl_seconds=60)
-    token = store.issue("CA_LIVE")
+    store = CallStore(MemoryBackend())
+    token = await store.issue_stream_token("CA_LIVE")
 
     speech_b64 = _speech_mulaw_b64()
     silence_b64 = _silence_mulaw_b64()
@@ -259,7 +260,7 @@ async def test_bridge_audio_barge_in_caller_turns_and_clean_shutdown() -> None:
         )
 
     ws = FakeTwilioWebSocket(incoming, delayed_stop_sec=0.08)
-    bridge = VoiceBridge(ws, store, lambda: fake_gemini, max_call_seconds=300, wrap_up_seconds=270)
+    bridge = VoiceBridge(ws, store, lambda _prompt: fake_gemini, max_call_seconds=300, wrap_up_seconds=270)
     await bridge.run()
 
     assert fake_gemini.connected is True
@@ -277,8 +278,8 @@ async def test_bridge_audio_barge_in_caller_turns_and_clean_shutdown() -> None:
 
 @pytest.mark.asyncio
 async def test_s1_wrap_up_and_hard_stop_short_timers() -> None:
-    store = StreamTokenStore(ttl_seconds=60)
-    token = store.issue("CA_TIMER")
+    store = CallStore(MemoryBackend())
+    token = await store.issue_stream_token("CA_TIMER")
     fake_gemini = FakeGeminiSession([], event_delay=0.01)
 
     ws = FakeTwilioWebSocket(
@@ -298,7 +299,7 @@ async def test_s1_wrap_up_and_hard_stop_short_timers() -> None:
     bridge = VoiceBridge(
         ws,
         store,
-        lambda: fake_gemini,
+        lambda _prompt: fake_gemini,
         wrap_up_seconds=0.05,
         max_call_seconds=0.12,
         wrap_up_wait_turn_seconds=0.02,
@@ -311,8 +312,8 @@ async def test_s1_wrap_up_and_hard_stop_short_timers() -> None:
 
 @pytest.mark.asyncio
 async def test_gemini_disconnect_mid_call_closes_cleanly() -> None:
-    store = StreamTokenStore(ttl_seconds=60)
-    token = store.issue("CA_DROP")
+    store = CallStore(MemoryBackend())
+    token = await store.issue_stream_token("CA_DROP")
     fake_gemini = FakeGeminiSession([], disconnect_immediately=True)
 
     ws = FakeTwilioWebSocket(
@@ -329,7 +330,7 @@ async def test_gemini_disconnect_mid_call_closes_cleanly() -> None:
         hang_forever=True,
     )
 
-    bridge = VoiceBridge(ws, store, lambda: fake_gemini, max_call_seconds=10.0, wrap_up_seconds=8.0)
+    bridge = VoiceBridge(ws, store, lambda _prompt: fake_gemini, max_call_seconds=10.0, wrap_up_seconds=8.0)
     await asyncio.wait_for(bridge.run(), timeout=1.0)
     assert fake_gemini.closed is True
     assert ws.closed_code == 1000
@@ -392,8 +393,8 @@ class ReactiveWrapUpGemini:
 )
 async def test_n1_wrap_up_waits_for_real_goodbye_turn(case: str) -> None:
     """N1: Call must not end on an interrupted/empty old turn before the real goodbye plays."""
-    store = StreamTokenStore(ttl_seconds=60)
-    token = store.issue(f"CA_N1_{case}")
+    store = CallStore(MemoryBackend())
+    token = await store.issue_stream_token(f"CA_N1_{case}")
     fake_gemini = ReactiveWrapUpGemini(case)
 
     class AutoMarkTwilioWS(FakeTwilioWebSocket):
@@ -425,7 +426,7 @@ async def test_n1_wrap_up_waits_for_real_goodbye_turn(case: str) -> None:
     bridge = VoiceBridge(
         ws,
         store,
-        lambda: fake_gemini,
+        lambda _prompt: fake_gemini,
         wrap_up_seconds=0.04,
         wrap_up_wait_turn_seconds=0.02,
         max_call_seconds=1.5,

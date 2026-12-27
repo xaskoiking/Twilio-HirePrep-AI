@@ -40,6 +40,9 @@ class Settings:
     enable_outbound: bool = False
     enable_twilio_signature_check: bool = True
     enable_ws_signature_check: bool = False
+    store_backend: str = "memory"
+    gcs_recordings_bucket: str = ""
+    allowed_regions: tuple[str, ...] = ("US",)
 
     @property
     def media_stream_ws_url(self) -> str:
@@ -61,8 +64,28 @@ class Settings:
             missing.append("GEMINI_API_KEY")
         if self.enable_twilio_signature_check and not self.twilio_auth_token:
             missing.append("TWILIO_AUTH_TOKEN")
+        if self.store_backend not in ("memory", "firestore"):
+            raise RuntimeError("STORE_BACKEND must be 'memory' or 'firestore'")
+        if self.store_backend == "firestore" and not self.gcp_project_id:
+            missing.append("GCP_PROJECT_ID")
+        if self.enable_outbound:
+            for name, value in (
+                ("TWILIO_ACCOUNT_SID", self.twilio_account_sid),
+                ("TWILIO_PHONE_NUMBER", self.twilio_phone_number),
+            ):
+                if not value:
+                    missing.append(name)
         if missing:
             raise RuntimeError(f"Missing required configuration: {', '.join(missing)}")
+        if self.enable_outbound:
+            # Calls cost money and reach real people, so limits must survive restarts and
+            # webhooks must be verified.
+            if self.store_backend != "firestore":
+                raise RuntimeError("ENABLE_OUTBOUND requires STORE_BACKEND=firestore")
+            if not (self.enable_twilio_signature_check and self.enable_ws_signature_check):
+                raise RuntimeError("ENABLE_OUTBOUND requires both Twilio signature checks")
+            if not self.public_base_url.startswith("https://"):
+                raise RuntimeError("ENABLE_OUTBOUND requires an https PUBLIC_BASE_URL")
 
 
 _cached_settings: Settings | None = None
@@ -81,6 +104,7 @@ def get_settings() -> Settings:
 
     project_id = os.environ.get("GCP_PROJECT_ID", "").strip()
     secret_version = os.environ.get("GSM_SECRET_VERSION", "1").strip() or "1"
+    enable_outbound = os.environ.get("ENABLE_OUTBOUND", "false").lower() == "true"
 
     try:
         settings = Settings(
@@ -95,13 +119,20 @@ def get_settings() -> Settings:
             wrap_up_seconds=int(os.environ.get("WRAP_UP_SECONDS", "270")),
             stream_token_ttl_seconds=int(os.environ.get("STREAM_TOKEN_TTL_SECONDS", "60")),
             max_concurrent_calls=int(os.environ.get("MAX_CONCURRENT_CALLS", "3")),
-            enable_outbound=os.environ.get("ENABLE_OUTBOUND", "false").lower() == "true",
+            enable_outbound=enable_outbound,
             enable_twilio_signature_check=os.environ.get(
                 "ENABLE_TWILIO_SIGNATURE_CHECK", "true"
             ).lower()
             == "true",
             enable_ws_signature_check=os.environ.get("ENABLE_WS_SIGNATURE_CHECK", "false").lower()
             == "true",
+            store_backend=os.environ.get("STORE_BACKEND", "memory").strip().lower(),
+            gcs_recordings_bucket=os.environ.get("GCS_RECORDINGS_BUCKET", "").strip(),
+            allowed_regions=tuple(
+                r.strip().upper()
+                for r in os.environ.get("ALLOWED_REGIONS", "US").split(",")
+                if r.strip()
+            ),
         )
     except Exception as exc:
         log_event("settings_load_failed", severity="ERROR", error_type=type(exc).__name__)

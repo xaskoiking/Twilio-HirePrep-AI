@@ -1,17 +1,19 @@
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from app.config import Settings, get_settings
+from app.interview.prompts import COLD_SCRIPT, CallScript, build_script
 from app.logging_utils import log_event
-from app.telephony.routes import stream_token_store
+from app.storage.store import CallStore, StreamGrant, get_store
 from app.telephony.security import validate_twilio_signature
 from app.voice.bridge import VoiceBridge
 from app.voice.gemini_live import GeminiLiveClient
+from app.voice.recorder import StereoCallRecorder, upload_recording
 
 router = APIRouter()
 
 
 class ActiveCallLimiter:
-    """In-memory concurrent call cap for Milestone 1 (S5; Firestore transactions in M2)."""
+    """Per-process connection cap (S5). The shared call cap is CallStore.acquire_slot."""
 
     def __init__(self) -> None:
         self._active = 0
@@ -38,6 +40,7 @@ active_call_limiter = ActiveCallLimiter()
 async def media_stream(
     websocket: WebSocket,
     settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
 ) -> None:
     """Twilio Media Streams WebSocket endpoint (A5, S4, S5)."""
     # S4: Always evaluate whether WS X-Twilio-Signature would pass (never log the signature value).
@@ -66,15 +69,25 @@ async def media_stream(
 
     await websocket.accept()
 
+    async def load_script(grant: StreamGrant) -> CallScript:
+        if grant.session_id is None:
+            return COLD_SCRIPT
+        details = await store.get_details(grant.session_id)
+        return build_script(details) if details else COLD_SCRIPT
+
+    recorder = StereoCallRecorder() if settings.gcs_recordings_bucket else None
     bridge = VoiceBridge(
         twilio_ws=websocket,
-        token_store=stream_token_store,
-        gemini_factory=lambda: GeminiLiveClient(
+        token_store=store,
+        load_script=load_script,
+        gemini_factory=lambda system_prompt: GeminiLiveClient(
             api_key=settings.gemini_api_key,
             model=settings.gemini_live_model,
+            system_prompt=system_prompt,
         ),
         max_call_seconds=settings.max_call_seconds,
         wrap_up_seconds=settings.wrap_up_seconds,
+        recorder=recorder,
     )
 
     try:
@@ -91,3 +104,32 @@ async def media_stream(
     finally:
         await bridge.close()
         active_call_limiter.release()
+        if recorder is not None and bridge.grant is not None:
+            blob_name = await upload_recording(
+                settings.gcs_recordings_bucket, recorder, call_sid=bridge.call_sid
+            )
+            if blob_name and bridge.grant.session_id:
+                try:
+                    await store.update_session(
+                        bridge.grant.session_id,
+                        call_sid=bridge.call_sid,
+                        recording_blob=blob_name,
+                    )
+                except Exception as exc:
+                    log_event(
+                        "recording_link_failed",
+                        severity="WARNING",
+                        call_id=bridge.call_sid,
+                        error_type=type(exc).__name__,
+                    )
+        if bridge.grant is not None:
+            try:
+                await store.release_slot(bridge.grant.slot_key)
+            except Exception as exc:
+                # The slot also expires by itself.
+                log_event(
+                    "slot_release_failed",
+                    severity="WARNING",
+                    call_id=bridge.call_sid,
+                    error_type=type(exc).__name__,
+                )

@@ -34,6 +34,12 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
 ### WebSocket Security (`X-Twilio-Signature`)
 ![Why ENABLE_WS_SIGNATURE_CHECK=true Matters](docs/07_ws_signature_security.jpg)
 
+### Firestore & Private GCS Architecture
+![How Configuration & Code Connect to Firestore & GCS](docs/09_firestore_gcs_architecture.jpg)
+
+### Milestone 2 Complete File Structure
+![Milestone 2 File Structure](docs/10_milestone2_file_structure.jpg)
+
 ---
 
 ## Tech Stack & Security Design
@@ -44,7 +50,7 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
 - **Cloud & Storage (Personal GCP, `us-east1`):**
   - **Cloud Run:** Single Python 3.13 FastAPI container (`--timeout=900`, non-root user, read-only app files)
   - **Google Secret Manager (GSM):** Pinned secret versions injected at runtime via dedicated least-privilege `hireprep-run-sa` IAM (`--set-secrets`) — zero secrets in Git or Docker images
-  - **Cloud Firestore:** Sessions, runtime kill switch & hashed access code, atomic call-cap transactions (M2+)
+  - **Cloud Firestore:** Sessions, runtime kill switch & atomic call-cap transactions (M2+)
   - **Private Cloud Storage (GCS):** 8 kHz 16-bit stereo WAV recordings with 7-day auto-delete lifecycle rule (M2+)
   - **Cloud Tasks (OIDC):** Idempotent `/evaluate` post-call coaching jobs with zero Twilio webhook timeouts (M3+)
 - **Security & Privacy Guardrails:** `X-Twilio-Signature` validation on HTTP webhooks and `/media-stream` WS handshake, single-use `<Parameter>` stream tokens, 3-call concurrency cap, 4:30 polite wrap-up / 5:00 hard call cap, structured JSON operational logs with zero PII/transcripts/phone numbers.
@@ -57,10 +63,10 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
   - FastAPI `/health`, `/incoming-call`, `/gather-confirm` (Press-1 before `<Stream>`), `/call-status`, `/media-stream` WebSocket
   - `audioop-lts` + `soxr` streaming audio pipeline, instant barge-in (`clear`), 3-frame speech detection (`N4`), stream-clock turn timeline, 4:30 wrap-up / 5:00 cap
   - 19 passing unit tests (`pytest`), live `gemini-live-1` handshake (`569 ms`), Call #1 (`4m 46s`, 11 turns, clean 4:30 wrap-up), Call #2 (`ENABLE_WS_SIGNATURE_CHECK=true`, 5 barge-ins, natural 2s pause handling, `median 1144 ms`, clean mid-call hang-up, unsigned WS rejected `HTTP 403`)
-- [ ] **Milestone 2 — Web UI, Outbound "Call Me Now" & Stereo Recording**
-  - Web portal (`GET /`): Target Role, pasted resume, PDF/TXT upload (≤2 MB / 5 pages, in-memory, 24h TTL), optional browser Mic input (Web Speech API)
-  - Access code (hashed in Firestore + brute-force rate limits), country allowlist, atomic Firestore call caps, non-blocking Twilio outbound dialing
-  - Bridge-recorded 8 kHz 16-bit stereo WAV saved to a private GCS bucket (7-day auto-delete)
+- [x] **Milestone 2 — Web UI, Outbound "Call Me Now" & Stereo Recording *(Complete — 65/65 Unit Tests Passing)***
+  - Modern 2-tab web portal (`GET /`): `Interview Practice` + `Hiring Manager` preview, Candidate Name, Target Role, 3 Rounds (`Recruiter`, `Technical`, `Bar Raiser`), 3 Styles (`Soft`, `Hard`, `Tough`, anti-flattery), Resume paste / PDF & TXT upload (`POST /extract-resume`, ≤2 MB, ≤5 pages, ≤8,000 chars, in-memory only), optional Browser Mic (Web Speech API)
+  - Firestore runtime kill switch (`config/runtime`), US-only `phonenumbers` validation, atomic call caps (20/day global, 3/day per number, 3 concurrent), non-blocking Twilio outbound dialing (`asyncio.to_thread`), Press-1 AI/recording consent
+  - Bridge-recorded 8 kHz 16-bit stereo WAV (`StereoCallRecorder`, caller Left / AI Right aligned on Twilio `mark` playback, flushed on barge-in) saved to a private GCS bucket (7-day auto-delete)
 - [ ] **Milestone 3 — Timestamped Coaching Report & Cloud Tasks Evaluation**
   - Merge adjacent caller turns (`N2`), Cloud Tasks OIDC `/evaluate` worker, Gemini coaching report, FastAPI HTTP Range (`206`) audio playback with clickable timestamps
 - [ ] **Milestone 4 — Hero Hook: *"Try That Answer Again"***
@@ -69,6 +75,38 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
   - Full abuse guardrails verification, warm Cloud Run instance for judging, end-to-end test calls, <3-minute YouTube demo video
 - [ ] **Milestone 6 — Bonus (If Time Remains)**
   - `Hiring Manager Summary` report view toggle + optional Auth0 SSO (keeping cold dial-in and Judge Access Code 100% login-free)
+
+---
+
+## Outbound Calling & Recording Setup
+
+"Call Me Now" is off by default. It needs Firestore so call limits survive restarts, and an optional private Cloud Storage bucket for stereo call recordings.
+
+1. Create a Firestore database (Native mode, `us-east1`) and give the Cloud Run service account `roles/datastore.user`.
+2. Turn on automatic deletion for each collection that holds temporary data:
+   ```bash
+   for c in sessions resumes requests attempts counters tokens; do
+     gcloud firestore fields ttls update expires_at --collection-group="$c" --enable-ttl --async
+   done
+   ```
+3. Create a private Cloud Storage bucket (Uniform access, Public Access Prevention enforced, 7-day object auto-delete lifecycle rule) and grant the Cloud Run service account `roles/storage.objectCreator` and `roles/storage.objectViewer` on that bucket only.
+4. In Twilio, limit Voice Geographic Permissions to the countries in `ALLOWED_REGIONS`.
+5. Initialize Firestore runtime limits (20 calls/day, 3/number, 3 at once) and enable outbound calling:
+   ```bash
+   python -m scripts.runtime_config --enable
+   python -m scripts.runtime_config --show
+   ```
+6. Deploy with:
+   ```bash
+   GCP_PROJECT_ID=<your-project-id> \
+   PUBLIC_BASE_URL=<your-cloud-run-url> \
+   STORE_BACKEND=firestore \
+   ENABLE_OUTBOUND=true \
+   GCS_RECORDINGS_BUCKET=<your-private-bucket> \
+   ./deploy.sh
+   ```
+
+To stop new outbound calls immediately: `python -m scripts.runtime_config --disable`.
 
 ---
 

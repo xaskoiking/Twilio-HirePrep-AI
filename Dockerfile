@@ -16,5 +16,5 @@ USER appuser
 
 EXPOSE 8080
 
-# Single worker in Milestone 1 so in-memory single-use stream tokens stay consistent
+# Single worker: STORE_BACKEND=memory keeps tokens and limits in this process
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1", "--no-access-log"]
