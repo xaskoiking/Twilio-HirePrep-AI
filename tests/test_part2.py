@@ -184,7 +184,8 @@ def test_extract_resume_txt_and_truncation(part2_client):
     client, _, _ = part2_client
     resp = client.post(
         "/extract-resume",
-        files={"file": ("resume.txt", b"Senior Data Scientist\nBigQuery, Python", "text/plain")},
+        content=b"Senior Data Scientist\nBigQuery, Python",
+        headers={"Content-Type": "text/plain"},
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -195,7 +196,8 @@ def test_extract_resume_txt_and_truncation(part2_client):
     long_txt = ("A" * 9000).encode("utf-8")
     resp_long = client.post(
         "/extract-resume",
-        files={"file": ("big.txt", long_txt, "text/plain")},
+        content=long_txt,
+        headers={"Content-Type": "text/plain"},
     )
     assert resp_long.status_code == 200
     assert resp_long.json()["truncated"] is True
@@ -209,7 +211,8 @@ def test_extract_resume_pdf_and_limits(part2_client):
     pdf_bytes = _make_minimal_text_pdf("Raghavan Senior Data Scientist BigQuery")
     resp = client.post(
         "/extract-resume",
-        files={"file": ("cv.pdf", pdf_bytes, "application/pdf")},
+        content=pdf_bytes,
+        headers={"Content-Type": "application/pdf"},
     )
     assert resp.status_code == 200
     assert "BigQuery" in resp.json()["text"]
@@ -219,7 +222,8 @@ def test_extract_resume_pdf_and_limits(part2_client):
     six_page_pdf = _make_blank_pages_pdf(6)
     resp_pages = client.post(
         "/extract-resume",
-        files={"file": ("long.pdf", six_page_pdf, "application/pdf")},
+        content=six_page_pdf,
+        headers={"Content-Type": "application/pdf"},
     )
     assert resp_pages.status_code == 422
     assert "5 pages" in resp_pages.json()["detail"]
@@ -228,14 +232,16 @@ def test_extract_resume_pdf_and_limits(part2_client):
     oversized = b"x" * (2 * 1024 * 1024 + 1)
     resp_big = client.post(
         "/extract-resume",
-        files={"file": ("huge.txt", oversized, "text/plain")},
+        content=oversized,
+        headers={"Content-Type": "text/plain"},
     )
     assert resp_big.status_code == 413
 
-    # Rejects unsupported file extension
+    # Rejects binary / non-UTF-8 file (e.g. .docx zip with NUL/invalid bytes)
     resp_bad = client.post(
         "/extract-resume",
-        files={"file": ("resume.docx", b"PK\x03\x04", "application/octet-stream")},
+        content=b"PK\x03\x04\x00\xff\xfe",
+        headers={"Content-Type": "application/octet-stream"},
     )
     assert resp_bad.status_code == 422
 

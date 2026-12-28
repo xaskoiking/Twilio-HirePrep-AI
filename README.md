@@ -67,8 +67,11 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
   - Modern 2-tab web portal (`GET /`): `Interview Practice` + `Hiring Manager` preview, Candidate Name, Target Role, 3 Rounds (`Recruiter`, `Technical`, `Bar Raiser`), 3 Styles (`Soft`, `Hard`, `Tough`, anti-flattery), Resume paste / PDF & TXT upload (`POST /extract-resume`, ≤2 MB, ≤5 pages, ≤8,000 chars, in-memory only), optional Browser Mic (Web Speech API)
   - Firestore runtime kill switch (`config/runtime`), US-only `phonenumbers` validation, atomic call caps (20/day global, 3/day per number, 3 concurrent), non-blocking Twilio outbound dialing (`asyncio.to_thread`), Press-1 AI/recording consent
   - Bridge-recorded 8 kHz 16-bit stereo WAV (`StereoCallRecorder`, caller Left / AI Right aligned on Twilio `mark` playback, flushed on barge-in) saved to a private GCS bucket (7-day auto-delete)
-- [ ] **Milestone 3 — Timestamped Coaching Report & Cloud Tasks Evaluation**
-  - Merge adjacent caller turns (`N2`), Cloud Tasks OIDC `/evaluate` worker, Gemini coaching report, FastAPI HTTP Range (`206`) audio playback with clickable timestamps
+- [x] **Milestone 3 — Timestamped Coaching Report, Range Audio Player & Futuristic UI *(Complete & Verified Live — 73/73 Tests Passing)***
+  - Automatic post-call `gemini-3.8-flash` evaluation on two clock-synced labeled mono WAV tracks (Candidate-only + AI-only) with strict `responseSchema`, `MM:SS` clip timestamps, calibrated 0–100 rubric scores, bias-safe **Authenticity & Depth Signal**, weakest question highlight, and Hiring Manager notes
+  - Top stereo audio player backed by HTTP Range (`206 Partial Content`) partial GCS downloads (`GET /sessions/{id}/audio`), clickable short-clip replay (`▶ MM:SS – MM:SS`), and honest user-initiated **Delete Recording** (`DELETE /sessions/{id}/audio`)
+  - Isolated subprocess PDF extractor (`app/web/pdf_worker.py`, 256 MB `RLIMIT_AS` + 5s cap), raw body uploads, **90-Second Quick Drill vs. 5-Minute Full Screen** selector, playful robot mascot logo, and dark-glass futuristic UI
+  - Verified live on Cloud Run (`83s` 90-second drill → `0.57s` WAV save → `12.1s` Gemini report with 3 clickable clips)
 - [ ] **Milestone 4 — Hero Hook: *"Try That Answer Again"***
   - One-click callback targeting the weakest question + honest **Before vs. After** substance comparison
 - [ ] **Milestone 5 — Ship & Demo**
@@ -89,14 +92,14 @@ Real first-round phone screens happen over a ringing phone with no screen to hid
      gcloud firestore fields ttls update expires_at --collection-group="$c" --enable-ttl --async
    done
    ```
-3. Create a private Cloud Storage bucket (Uniform access, Public Access Prevention enforced, 7-day object auto-delete lifecycle rule) and grant the Cloud Run service account `roles/storage.objectCreator` and `roles/storage.objectViewer` on that bucket only.
-4. In Twilio, limit Voice Geographic Permissions to the countries in `ALLOWED_REGIONS`.
+3. Create a private Cloud Storage bucket (Uniform access, Public Access Prevention enforced, **Soft delete disabled (`0` days)** so user-initiated deletes remove recordings immediately, and a 7-day object auto-delete lifecycle rule) and grant the Cloud Run service account **`roles/storage.objectUser`** (or `objectCreator` + `objectViewer` + a custom `storage.objects.delete` role) on that bucket only.
+4. In Twilio, limit Voice Geographic Permissions to the countries in `ALLOWED_REGIONS`. *(Note: `CallStore` uses `TWILIO_AUTH_TOKEN` as the HMAC key for hashed per-number counters, so rotating that token resets daily per-number counts.)*
 5. Initialize Firestore runtime limits (20 calls/day, 3/number, 3 at once) and enable outbound calling:
    ```bash
    python -m scripts.runtime_config --enable
    python -m scripts.runtime_config --show
    ```
-6. Deploy with:
+6. Deploy with (`deploy.sh` defaults to `MEMORY=1Gi` and `NO_CPU_THROTTLING=true` so post-call WAV upload and Gemini evaluation finish reliably even if the caller closes the browser tab):
    ```bash
    GCP_PROJECT_ID=<your-project-id> \
    PUBLIC_BASE_URL=<your-cloud-run-url> \

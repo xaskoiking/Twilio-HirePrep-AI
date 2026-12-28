@@ -42,6 +42,7 @@ class Settings:
     enable_ws_signature_check: bool = False
     store_backend: str = "memory"
     gcs_recordings_bucket: str = ""
+    gemini_eval_model: str = "gemini-3.8-flash"
     allowed_regions: tuple[str, ...] = ("US",)
 
     @property
@@ -128,6 +129,7 @@ def get_settings() -> Settings:
             == "true",
             store_backend=os.environ.get("STORE_BACKEND", "memory").strip().lower(),
             gcs_recordings_bucket=os.environ.get("GCS_RECORDINGS_BUCKET", "").strip(),
+            gemini_eval_model=os.environ.get("GEMINI_EVAL_MODEL", "gemini-3.8-flash").strip(),
             allowed_regions=tuple(
                 r.strip().upper()
                 for r in os.environ.get("ALLOWED_REGIONS", "US").split(",")

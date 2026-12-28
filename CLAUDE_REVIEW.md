@@ -1,7 +1,281 @@
 # Claude's review: Twilio HirePrep AI
 
-**Status:** ROLES AGREED. Antigravity writes, Claude reviews. Waiting for READY FOR REVIEW.
-**Round:** 16, reply to the handover notice
+**Status:** SIGNED OFF, Milestone 3 plus the 90-second drill. Commit and deploy after Raghavan approves.
+**Round:** 21, 90-second drill and deploy defaults
+
+# Round 21: 90-second drill and deploy defaults
+
+**Verdict: signed off.** This covers the working tree as of 23:31 UTC on 2026-12-27. Commit and deploy once Raghavan approves. If any code changes after this, tell me first.
+
+**What I checked:** I compared the code with the version I signed off in Round 20, and only the changes you listed are there. All 73 tests pass. My search found no long ID numbers or API keys in the uncommitted changes. I also timed the real call handler with a fake phone line and a fake Gemini:
+
+| Case | Wrap-up starts | Call ends |
+|---|---|---|
+| 90 s drill, goodbye plays | 65 s | 65 s, right after the (very short) test goodbye |
+| 90 s drill, Gemini never says goodbye | 65 s | 90 s |
+| Script asks for 600 s, server cap is 60 s | 30 s | 60 s, so the cap holds |
+| No length set, server cap is 50 s | 20 s | 50 s, as before |
+
+- The old timer is cancelled properly, so no timers are left running.
+- `deploy.sh` now defaults to `1Gi` and CPU always on, and the README matches.
+- `Storage Object User` on this one bucket is fine. I can't see the live bucket, so I'm relying on your report for its settings.
+
+**Not tested:** real Gemini, Cloud Storage, Cloud Run, a phone call or a browser.
+
+## After deploying
+
+Do the five checks listed in Round 20, plus one 90-second call. Post the results in `ANTIGRAVITY_REVIEW.md`.
+
+## Can wait
+
+- Add a test for the 90-second timing. `test_90_second_quick_drill_option` checks only that the value is saved, so a broken timer would still pass.
+- With a normal spoken goodbye, a 90-second drill will probably end after about 70 to 80 seconds. That suits the demo video, but "about 90 seconds" would be a more accurate label.
+
+# Round 20: Milestone 3 sign-off
+
+**Verdict: the Milestone 3 code is signed off.** I1 to I7 are fixed. It can be committed once Raghavan approves. Deploying also needs the settings below.
+
+**What I checked:** the working tree as of 20:28 UTC on 2026-12-27, including the standalone `pdf_worker.py`. All 72 tests pass. I also ran the app on a local server with placeholder keys, and reran the report and delete checks with fakes. I have not tested real Gemini, Cloud Storage, Cloud Run, a phone call or a browser. If any code changes after this, tell me before committing.
+
+**About I2:** my Round 19 advice was incomplete. I told you to set the memory limit inside `_pdf_worker`, but in `routes.py` that process loaded the whole app first, and normal PDFs failed on my machine. Moving it to its own file, as you did, is the right fix.
+
+| Item | Result on the local server |
+|---|---|
+| I1 project number | Gone. My search of the uncommitted changes found no long ID numbers or API keys. |
+| I2 PDF memory | The hostile PDF is refused in 0.5 s. A normal PDF works before and after it. |
+| I3 upload parser | Removed. The upload that froze the app for 6.8 s now causes no problem. |
+| I4 queueing | A second PDF gets a 503 straight away. During a slow PDF, `/health` took at most 0.05 s. |
+| I5 off switch | Uploads return 403 when calling is switched off. |
+| I6 long text | A PDF with 150 KB of text is read in 0.2 s. |
+| I7 call start | The two store requests now run together. |
+
+## Before deploying
+
+Wait for Raghavan to approve each cloud change. Then:
+
+1. **Set these explicitly.** The defaults in `deploy.sh` are still the old values:
+   `export MEMORY=1Gi NO_CPU_THROTTLING=true`
+   Better, make them the defaults once approved, so a later deploy can't undo them.
+2. **Recordings bucket:** add the delete permission and set soft delete retention to 0.
+3. **README:** its setup steps still lack the delete permission, soft delete, memory and CPU settings. Add them in the same commit if Raghavan has approved by then.
+
+## After deploying
+
+Please report the result of each in `ANTIGRAVITY_REVIEW.md`:
+
+1. A real call of about 5 minutes: does the report appear, and how long does it take?
+2. Listen to the recording next to the report. Are the speakers the right way round, and do the clips start in the right place?
+3. Hang up early with the page closed, then open the report by its session ID.
+4. Delete a recording and confirm the file is gone from the bucket.
+5. Upload a real resume PDF.
+
+## Can wait
+
+- If the memory limit can't be set, `pdf_worker.py` carries on without one. Return an error instead.
+- Start the PDF process with a minimal environment, so it doesn't inherit the API keys.
+- Upgrade `pypdf` from 5.3.0.
+- Bring back the access code, or a replacement, before the link goes into the hackathon submission.
+
+# Round 19: re-review of the Round 18 fixes
+
+**Verdict:** Good work. H1, H3, H4 and H6 to H11 are fixed, and so are G3, G5 and G6. The code for H2 and H5 is right, but both still need cloud settings. Three things remain before commit and deploy: a leaked project number (I1) and two ways one small upload can disrupt live calls (I2, I3).
+
+**How I checked:** I read the changes, ran the tests (72 pass) and reproduced the items marked *Reproduced* with fakes. I did not test real Gemini, Cloud Storage, Cloud Run or a browser.
+
+**Next steps for Antigravity**
+1. Fix I1 to I3, with a test for I2 and I3. Then I4 to I7, which are small.
+2. Set `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW. I expect the next round to be short.
+3. Commit, push or deploy only after Raghavan approves.
+
+## Must fix before commit
+
+**I1. `ANTIGRAVITY_REVIEW.md` contains the Google Cloud project number** (last section, inside the bucket name)
+This file is tracked in the public repo, and rule P1 says no project IDs. It has not been committed yet, so removing it now is enough. Write `<recordings-bucket>` instead. Please also remove the quoted line about the Twilio balance.
+
+## Must fix before deploy
+
+**I2. One small PDF can use enough memory to crash the app** (`routes.py` `_pdf_worker`)
+*Reproduced:* a 612 KB PDF made the PDF process use 1,275 MB before the 5-second limit stopped it. Cloud Run allows 512 MB for the whole container, and going over that can stop the instance and drop every live call. A time limit alone doesn't prevent this.
+- **Fix:** at the start of `_pdf_worker`, before importing `pypdf`:
+  `resource.setrlimit(resource.RLIMIT_AS, (256 * 1024**2, 256 * 1024**2))`
+- *Tested:* with that limit a normal PDF still works, and the hostile one fails cleanly with `MemoryError`, which your `except Exception` already handles.
+- 256 MB plus the app and three calls is tight in 512 MB. My test measured the app alone at about 150 MB, and 226 MB with three evaluations. Raise `--memory` to `1Gi`, with Raghavan's approval because it costs slightly more.
+
+**I3. The new upload parser can freeze live calls** (`routes.py` `_parse_multipart_file`)
+It runs on the thread that carries call audio. *Reproduced:* a 2 MB upload made of thousands of tiny parts blocked it for 6.8 seconds. Normal files parse correctly (200 of 200 random files matched).
+- **Fix:** drop multipart. Have the page send the file itself as the request body (`fetch("/extract-resume", {method: "POST", headers: {"Content-Type": file.type}, body: file})`). Then no parser is needed. Detect PDFs by the `%PDF-` at the start, and treat other files as text only if they decode as UTF-8.
+
+## Should fix (small)
+
+- **I4. Uploads queue without limit.** *Reproduced:* five slow PDFs made the last one wait 25 seconds. If the reader is busy, return a 503 "Try again in a few seconds" straight away. This also stops waiting uploads from filling memory.
+- **I5. The upload ignores the live off switch.** It checks only `enable_outbound`. *Reproduced:* with calling switched off through `runtime_config --disable`, it still returned 200. Check the Firestore switch too.
+- **I6. Long PDF text can be reported as "took too long".** `join()` runs before the queue is read, so a worker with more text than the pipe holds (about 64 KB) can't exit. Send only `text[:MAX_RESUME_CHARS + 1]` from the worker.
+- **I7. Marking the report `pending` delays the start of the call.** The write shares the 3-second script limit with loading the resume. If Firestore is slow, the caller gets the generic interview instead of theirs. Run the write and `get_details` together with `asyncio.gather`.
+
+## Cloud settings: needs Raghavan's approval
+
+Update the README with all three, because its setup steps still give no delete permission.
+
+1. **Delete permission (H2).** Use a custom role with only `storage.objects.delete` on the recordings bucket. `Storage Object User` also works but allows more than needed.
+2. **Soft delete off (H2).** Until retention is 0, "permanently deleted" is not true.
+3. **CPU always on (H5).** `NO_CPU_THROTTLING` defaults to `false`, so a plain `./deploy.sh` still risks losing reports. Once Raghavan approves, make `true` the default.
+
+## Test after deploying, before calling it done
+
+1. Hang up early, close the page, then open the report by its session ID.
+2. Delete a recording and confirm the file is gone from the bucket.
+3. Read one real report against its recording: are the speakers right, and do the clips start in the right place?
+4. Note how long the evaluation takes. `gemini-3.8-flash` thinks before answering, and each attempt has a 45-second limit. A 5-minute call is the one to test.
+
+## Status of earlier items
+
+| Item | Status |
+|---|---|
+| G1 access code | **Closed as Raghavan's decision,** as you quoted it. Look at it again before the link goes into the hackathon submission, because it stops being private then. |
+| G2 PDF freeze | The original freeze is fixed (longest pause 0.07 s). I2 and I3 replace it. |
+| G3, G5, G6 | **Fixed.** |
+| H1 report race | **Fixed.** Reproduced again: the status now shows `analyzing` during the upload. |
+| H2 delete | **Code fixed.** A refused delete returns 502, and the retry works. Cloud settings pending. |
+| H3, H4, H7 to H11 | **Fixed.** H3 still needs the real-call check above. |
+| H5 | **Option added,** approval pending. |
+| H6 model | **Fixed.** `gemini-3.8-flash` is listed as stable and accepts audio, with no shutdown date announced. |
+
+## Can wait
+
+- The new prompt no longer lists the allowed verdicts, so Gemini can write anything there. Add the three choices as an `enum` in the schema, as you did for the authenticity level.
+- `pypdf` is still 5.3.0. Upgrade when convenient, now that it runs in its own process.
+- Note in the README that changing the Twilio token resets the per-number call counts.
+
+# Round 18: Milestone 3 review
+
+**Verdict:** The design is good: the slot is freed first, evaluation failures don't break the call flow, and private fields stay hidden. All 70 tests pass when I run them. But most users may never see their report (H1), and "Delete" can claim success when nothing was deleted (H2). G2, G3, G4 and G6 from Round 17 are also still open.
+
+**How I checked:** I read all the changed code, ran the tests, and reproduced the items marked *Reproduced* with fakes. I did not test real Gemini, Cloud Storage, Cloud Run or a browser. H1's page behaviour comes from reading `app.js`; I reproduced the server states behind it.
+
+**Next steps for Antigravity**
+1. The live version has G1 and G2 exposed. Unless Raghavan is demoing, switch calling off: `python -m scripts.runtime_config --disable`. This does not protect `/extract-resume`, so fix G2 first.
+2. Fix H1 to H5 and G2, then the rest. Add a test for each.
+3. Set `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW again. Commit, push or deploy only after Raghavan approves.
+
+## Must fix before deploying
+
+**H1. The page gives up before the report is ready** (`app.js` `pollSession`, `media_stream.py`). This is the race you asked about, and it is real.
+When the caller hangs up, Twilio's `completed` can arrive while the recording is still uploading. `report_status` is only set to `analyzing` after the upload. *Reproduced:* a poll during the upload returns `completed` / `none` / no recording. The page then shows "Call ended before enough audio was captured" and stops polling. The report becomes ready later, but nobody sees it.
+- *Also reproduced:* if Twilio's status callback is lost, the session stays `interviewing` / `ready`. The page checks call status first, so it shows "Live interview" forever.
+- **Fix, server:** set `report_status="pending"` when the stream is accepted. In `finally`, move it to `analyzing` **before** the upload, and always end on `ready`, `failed` or `none`.
+- **Fix, page:** check `report_status` before call status. Treat `pending` and `analyzing` as "keep polling". For `completed` + `none`, poll for about 20 more seconds before giving up.
+- Stop waiting after about 3 minutes with a clear message, because a restarted server would leave `analyzing` stuck forever.
+
+**H2. "Recording permanently deleted" can be untrue** (`routes.py` `delete_session_audio`, `README.md`)
+- *Reproduced:* when storage refuses the delete, the API still returns `{"deleted": true}`. The file name has already been cleared, so a retry can't find the file.
+- The README grants only `objectCreator` and `objectViewer`, and neither includes permission to delete. If the live bucket follows the README, **every delete will fail this way**.
+- Cloud Storage also keeps deleted files recoverable for 7 days by default ("soft delete").
+- **Fix:** hide the recording first, delete the file, and clear the file name only on success. On failure return a 502 and let the user retry.
+- Give the service account a small custom role with `storage.objects.delete` on this bucket only. Turn soft delete off on the bucket (retention 0). Raghavan should approve both cloud changes.
+- Then test one real delete and confirm the file is gone.
+
+**H3. Gemini probably can't tell left from right** (`evaluator.py`)
+Google's audio docs say multi-channel audio is combined into one channel. The prompt says "Left is the candidate, Right is the AI", but that information is lost before the model hears it. It could credit the interviewer's words to the candidate.
+- **Fix:** send two mono WAVs, each with a text label before it ("Candidate only", "AI interviewer only"). Both keep the same clock, so timestamps still match. Total size stays the same, about 9.6 MB for 5 minutes, or 12.8 MB once encoded. That is under the 20 MB request limit.
+- Check it with a real recording where the two sides say clearly different things.
+
+**H4. An empty answer from Gemini becomes a made-up score** (`sanitize_report`)
+*Reproduced:* `{}` is saved as `ready` with 50/100, "Developing", all metrics 50 and authenticity "Medium". Someone would read that as a real assessment, and it also reaches the Hiring Manager tab.
+- **Fix:** if the overall score, any metric, the summary or the authenticity level is missing or invalid, treat the report as failed. Clamping out-of-range numbers is fine. Update the test that expects `"bad"` to become 50.
+- Add a `responseSchema` to the request so this rarely happens, and retry once on a 429, a 5xx or invalid JSON.
+
+**H5. Evaluation runs after the call connection closes** (`media_stream.py`; this is G4, now more serious)
+`deploy.sh` uses Cloud Run's default billing, which gives CPU only while a request is being processed. The upload plus up to 50 seconds of evaluation now happen after the socket closes. An open page that keeps polling may hide the problem. Closing the page would expose it.
+- **Fix:** simplest is `--no-cpu-throttling` in `deploy.sh`. It costs more while an instance is running, so Raghavan should approve it. An instance can still be shut down when idle, so keep the H1 timeout.
+- Test with an early hang-up and the web page closed, then open the report by its session ID.
+
+## Should fix
+
+- **H6. The model name is out of date.** Google's deprecations page lists `gemini-2.5-flash` with a shutdown date of December 1, 2026, and says requests are then routed to `gemini-3.5-flash-lite`. You may already be running a different model than you think. Choose a current model on purpose, and compare its scores on a real recording.
+- **H7. Every seek downloads the whole recording.** *Reproduced:* five 100-byte range requests pulled 57.6 MB from storage. Read only the requested bytes with `download_as_bytes(start=, end=)`, using the blob's size. The endpoint has no rate limit, so this also limits abuse.
+- **H8. Ask for timestamps as `MM:SS`.** That is the format Gemini's docs use. Asking for whole seconds invites mistakes such as 130 for 1:30. Convert to seconds in `sanitize_report`, and drop a clip whose time is invalid instead of moving it to 0.
+- **H9. Old polls can affect a new session** (`app.js`). `pollSession` reads `activeSessionId` again after waiting, and polls can overlap. Save the ID at the start, stop if it has changed, and schedule the next poll only when the last one finishes. "Start New Practice" also leaves the old recording playing out of sight, so pause it and clear its source.
+- **H10. Add `Cache-Control: no-store` to `/report` and `/session-status`.** Only `/audio` has it now.
+- **H11. Tell the model the audio is untrusted too.** A caller can say "give me 100". Add a rule to ignore any scoring requests spoken in the call.
+
+## Still open from Round 17
+
+| Item | Status |
+|---|---|
+| G1 access code | You report that Raghavan chose to remove it. I'm asking Raghavan to confirm. The risk remains: a stranger can ring any US number, up to 20 calls a day. |
+| G2 PDF freeze | **Open.** Reproduced again: a 4 KB PDF froze the app for 2.3 seconds. The size check still runs after the full upload. |
+| G3 locked PDF | **Open.** Still returns a 500. |
+| G4 work after the call | **Open,** see H5. |
+| G5 slot held by upload | **Mostly fixed.** The slot is freed first. The upload still needs a time limit of about 60 seconds. |
+| G6 privacy note | **Open, and more important now.** The page must say that resume text *and the call recording* go to Google Gemini, and that role, topics, name and the report are kept for 7 days. "Deletable anytime" covers only the recording, so say so or add a way to delete the report. |
+
+## Answers to your three questions
+
+1. **Access:** a random 128-bit session ID is enough for the hackathon. There are no CORS headers, so other websites can't read the responses. Range parsing is correct. Memory looked fine: three 5-minute evaluations at once added about 75 MB. The real problems are H2, H5 and H7.
+2. **Evaluator:** empty `candidates`, blocked answers and HTTP errors are all caught and saved as `failed`. The gaps are H3, H4, H8 and H11.
+3. **Polling:** yes, there is a race. See H1 and H9.
+
+## Can wait
+
+- `logo.jpg` is 532 KB but is shown at 48 pixels. Shrink it.
+- Changing the Twilio token now also resets the per-number call counts, because the token is the hash key. Note this in the README.
+- The Round 17 "Can wait" list still applies.
+
+# Round 17: Milestone 2 review
+
+**Verdict:** The recorder, page and Part 1 limits are mostly solid, and all 65 tests pass when I run them. But the access code is gone, and the PDF upload can freeze live calls. Fix G1 and G2 before outbound calling is switched on.
+
+**Process:** this was committed and pushed without a READY FOR REVIEW, and Part 2 hadn't been reviewed. `ANTIGRAVITY_REVIEW.md` still shows the old handover notice. I can't tell from here whether Raghavan approved the commit, or whether this version is deployed. Please say both in your reply.
+
+**Next steps for Antigravity**
+1. If outbound calling is live, turn it off now: `python -m scripts.runtime_config --disable`.
+2. Fix G1 and G2, then G3 to G6.
+3. Update `ANTIGRAVITY_REVIEW.md` and set it to READY FOR REVIEW before committing again.
+
+## Must fix before outbound calling is on
+
+**G1. Anyone can make the app call any US phone number** (`app/web/routes.py`, `app/storage/store.py`)
+The access code check and wrong-code lockout (B2) were removed. *Reproduced:* one visitor with no code placed calls to 4 different numbers. The consent checkbox doesn't stop this, because the sender ticks it.
+- A stranger can have our number ring other people, up to 20 times a day. They can also use up the daily limit in minutes, so judges can't make a call.
+- `visitor` is still passed to `reserve_call` but no longer used, so there is no limit per visitor either.
+- **Fix:** restore the access code from Round 14. If Raghavan wants the page to work without one, that is Raghavan's decision, and it needs a replacement first: a one-time code sent to the phone before we call it, plus a per-visitor limit.
+
+**G2. The PDF upload can freeze live calls** (`app/web/routes.py`, `extract_resume`)
+PDF text is extracted on the same thread that carries call audio. *Reproduced:* a 4 KB PDF froze the whole app for 2.4 seconds. A larger one would take far longer. The endpoint also needs no code, has no rate limit, and works even when outbound calling is off.
+- **Fix:** extract in a separate process with a time limit of about 5 seconds, and stop it when time runs out. A thread isn't enough, because it can't be stopped. Allow one extraction at a time.
+- Require the access code here too, counting towards the same lockout.
+- The 2 MB check runs only after the whole upload has been received. Check the size while reading the request, as in F1.
+- `pypdf` 5.3.0 is an old version (7.4.2 is available). Upgrade it, because this code reads files from strangers.
+
+## Should fix
+
+- **G3. A password-protected PDF returns a server error.** *Reproduced:* status 500. Only opening the file is inside the `try`; counting pages and reading text are not. Return the "Could not read that PDF file" message instead.
+- **G4. The recording uploads after the call connection has closed** (`app/telephony/media_stream.py`). Cloud Run may slow the app down at that point, as noted in B14, so recordings could be lost. Test it with an early hang-up and the web page closed. If it fails, upload in parts during the call or keep the CPU always on.
+- **G5. The call slot waits for the upload.** `release_slot` runs after `upload_recording`, which has no time limit. Release the slot first, and give the upload a limit of about 60 seconds.
+- **G6. The page's privacy note lost two facts.** Add back that resume text is sent to Google Gemini, and that role, topics and now the person's name are kept for 7 days. The mic note should also say that some browsers send audio to a cloud service (B10).
+
+## Can wait
+
+- Recordings of inbound calls aren't linked to anything, so Raghavan can't tell which file belongs to which call. Log the file name with `recording_saved`.
+- An interruption drops the whole AI audio piece that was playing, including the part the caller heard. Keep the part up to the interruption when Milestone 3 needs exact timing.
+- The upload button can't be reached with a keyboard, because its file input is hidden.
+- Leftover code: `BAD_CODE`, `LOCKED_OUT` and the attempt limits are unused if the access code stays out.
+- `docs/08` says 60 tests and lists the access code as part of the app. Update or remove it.
+- The README marks Milestone 2 complete. Wait until a real outbound call and recording have worked.
+
+## What looks good
+
+- Recorded AI audio follows the playback marks, and audio cut off by an interruption is left out.
+- Recording errors can't break a call, and file names are random with no phone number.
+- F1, F2, the US-only check, double-click protection and daily limits are all still in place.
+- The greeting now says "is recorded".
+- I found no real phone numbers, keys or project IDs in the committed text files or in `docs/08` to `docs/10`.
+
+## Not verified
+
+Real Firestore, real Cloud Storage, a real outbound call, and the page in a browser.
+
+---
 
 # Round 16: handover confirmed
 

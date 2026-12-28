@@ -114,7 +114,7 @@ def test_valid_request_places_one_call_and_stores_no_phone_number(env) -> None:
     assert resp.status_code == 200
     assert [to for to, _ in env.dialer.calls] == [PHONE]
     sid = resp.json()["session_id"]
-    assert env.client.get(f"/session-status/{sid}").json() == {"status": "dialing"}
+    assert env.client.get(f"/session-status/{sid}").json()["status"] == "dialing"
     stored = repr(env.backend.docs)
     assert PHONE not in stored and "2015550123" not in stored
     assert "203.0.113.5" not in stored

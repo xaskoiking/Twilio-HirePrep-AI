@@ -143,6 +143,16 @@ class VoiceBridge:
                     error_type=type(exc).__name__,
                 )
 
+            # Allow session-specific shorter drills (e.g., 90s demo mode) while never exceeding cap.
+            if (
+                self._script.max_call_seconds is not None
+                and 30 <= self._script.max_call_seconds < self._max_call_seconds
+            ):
+                self._max_call_seconds = float(self._script.max_call_seconds)
+                self._wrap_up_seconds = max(15.0, self._max_call_seconds - 25.0)
+                timer_task.cancel()
+                timer_task = asyncio.create_task(self._call_timer(), name="call_timer")
+
             self._gemini = self._gemini_factory(self._script.system_prompt)
             try:
                 await asyncio.wait_for(

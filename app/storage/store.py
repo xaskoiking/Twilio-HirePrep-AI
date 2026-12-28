@@ -70,6 +70,7 @@ class SessionDetails:
     topics: str = ""
     resume_text: str = ""
     candidate_name: str = ""
+    max_call_seconds: int = 300
 
 
 @dataclass(frozen=True)
@@ -173,9 +174,14 @@ class CallStore:
                     "round": details.round,
                     "difficulty": details.difficulty,
                     "topics": details.topics,
+                    "max_call_seconds": details.max_call_seconds,
                     "status": "reserved",
                     "call_sid": None,
                     "recording_blob": None,
+                    "recording_deleted": False,
+                    "duration_sec": None,
+                    "report_status": "none",
+                    "report": None,
                     "created_at": now,
                     "expires_at": now + SESSION_TTL,
                 },
@@ -205,8 +211,11 @@ class CallStore:
         call_sid: str | None = None,
         status: str | None = None,
         recording_blob: str | None = None,
+        duration_sec: float | None = None,
+        report_status: str | None = None,
+        report: dict[str, Any] | None = None,
     ) -> bool:
-        """Bind the CallSid once, move status forward, or attach a recording blob."""
+        """Bind the CallSid once, move status forward, or attach recording/report fields."""
         path = f"sessions/{session_id}"
         now = self._clock()
 
@@ -224,15 +233,90 @@ class CallStore:
                 updated["status"] = status
             if recording_blob:
                 updated["recording_blob"] = recording_blob
+                updated["recording_deleted"] = False
+            if duration_sec is not None:
+                updated["duration_sec"] = round(float(duration_sec), 2)
+            if report_status is not None:
+                updated["report_status"] = report_status
+            if report is not None:
+                updated["report"] = report
             return True, ({path: updated} if updated != session else {})
 
         return await self._backend.transact([path], _apply)
+
+    async def is_outbound_enabled(self) -> bool:
+        """Check the live Firestore kill switch (I5)."""
+        config = await self._backend.get(CONFIG_PATH) or {}
+        return config.get("outbound_enabled") is True
 
     async def get_status(self, session_id: str) -> str | None:
         session = await self._backend.get(f"sessions/{session_id}")
         if session is None or session["expires_at"] <= self._clock():
             return None
         return session["status"]
+
+    async def get_session_public(self, session_id: str) -> dict[str, Any] | None:
+        """Return safe, browser-facing session state & report (no phone, CallSid, or blob path)."""
+        session = await self._backend.get(f"sessions/{session_id}")
+        if session is None or session["expires_at"] <= self._clock():
+            return None
+        return {
+            "session_id": session_id,
+            "candidate_name": session.get("candidate_name", ""),
+            "role": session.get("role", ""),
+            "round": session.get("round", ""),
+            "difficulty": session.get("difficulty", ""),
+            "topics": session.get("topics", ""),
+            "status": session.get("status", "reserved"),
+            "report_status": session.get("report_status", "none"),
+            "report": session.get("report"),
+            "has_recording": bool(session.get("recording_blob"))
+            and not bool(session.get("recording_deleted")),
+            "recording_deleted": bool(session.get("recording_deleted")),
+            "duration_sec": session.get("duration_sec"),
+        }
+
+    async def get_recording_blob(self, session_id: str) -> str | None:
+        session = await self._backend.get(f"sessions/{session_id}")
+        if session is None or session["expires_at"] <= self._clock():
+            return None
+        if session.get("recording_deleted"):
+            return None
+        return session.get("recording_blob")
+
+    async def hide_recording(self, session_id: str) -> str | None:
+        """Hide recording immediately while keeping recording_blob for retry until GCS confirms delete (H2)."""
+        path = f"sessions/{session_id}"
+        now = self._clock()
+
+        def _hide(docs: Docs) -> tuple[str | None, Docs]:
+            session = docs[path]
+            if session is None or session["expires_at"] <= now:
+                return None, {}
+            blob = session.get("recording_blob")
+            if not blob:
+                return None, {}
+            updated = dict(session)
+            updated["recording_deleted"] = True
+            return blob, {path: updated}
+
+        return await self._backend.transact([path], _hide)
+
+    async def finalize_recording_delete(self, session_id: str) -> None:
+        """Clear recording_blob only after Cloud Storage confirms deletion (H2)."""
+        path = f"sessions/{session_id}"
+        now = self._clock()
+
+        def _finalize(docs: Docs) -> tuple[None, Docs]:
+            session = docs[path]
+            if session is None or session["expires_at"] <= now:
+                return None, {}
+            updated = dict(session)
+            updated["recording_blob"] = None
+            updated["recording_deleted"] = True
+            return None, {path: updated}
+
+        await self._backend.transact([path], _finalize)
 
     async def get_details(self, session_id: str) -> SessionDetails | None:
         """Load prompt inputs. A resume past 24 hours is never returned, even if TTL lags (B9)."""
@@ -249,6 +333,7 @@ class CallStore:
             topics=session["topics"],
             resume_text=resume_text,
             candidate_name=session.get("candidate_name", ""),
+            max_call_seconds=int(session.get("max_call_seconds") or 300),
         )
 
     async def acquire_slot(self, key: str) -> bool:

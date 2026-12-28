@@ -1,16 +1,17 @@
 """Practice page, "Call Me Now" and call status."""
 
-import io
+import asyncio
 import ipaddress
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, StringConstraints, ValidationError
-from pypdf import PdfReader
 
 from app.config import Settings, get_settings
 from app.logging_utils import log_event
@@ -18,6 +19,7 @@ from app.storage.store import CallStore, ReserveOutcome, SessionDetails, get_sto
 from app.telephony.dialer import Dialer, DialRejected, get_dialer
 from app.telephony.phone import normalize_destination
 from app.telephony.routes import SESSION_ID_PATTERN
+from app.voice.recorder import delete_recording, download_recording_range, get_recording_size
 
 router = APIRouter()
 
@@ -25,8 +27,13 @@ STATIC_DIR = Path(__file__).parent / "static"
 MAX_RESUME_CHARS = 8000
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB (B6)
 MAX_PDF_PAGES = 5  # 5 pages (B6)
+PDF_EXTRACT_TIMEOUT_SECONDS = 5.0  # G2: hard cap in isolated subprocess
+PDF_WORKER_MEMORY_BYTES = 256 * 1024 * 1024  # I2: 256 MB cap inside PDF subprocess
 # 8,000 characters can take several bytes each once JSON-encoded.
 MAX_BODY_BYTES = 128 * 1024
+
+_pdf_extract_lock = asyncio.Semaphore(1)
+NO_STORE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 PAGE_HEADERS = {
     "Content-Security-Policy": (
@@ -56,6 +63,7 @@ class CallRequest(BaseModel):
     role: Annotated[str, _text(100, 1)]
     round: Literal["recruiter", "technical", "bar_raiser"]
     difficulty: Literal["soft", "hard", "tough"]
+    duration_seconds: Literal[90, 300] = 300
     topics: Annotated[str, _text(300)] = ""
     resume_text: Annotated[str, _text(MAX_RESUME_CHARS)] = ""
     phone: Annotated[str, _text(32, 1)]
@@ -147,6 +155,7 @@ async def outbound_call(
             role=body.role,
             round=body.round,
             difficulty=body.difficulty,
+            max_call_seconds=body.duration_seconds,
             topics=body.topics,
             resume_text=body.resume_text,
         ),
@@ -182,54 +191,232 @@ async def outbound_call(
     return {"session_id": session_id}
 
 
-@router.post("/extract-resume")
-async def extract_resume(file: UploadFile = File(...)) -> dict[str, object]:
-    """Extract text from a PDF or TXT resume in memory (B6: <=2 MB, <=5 pages, <=8,000 chars)."""
-    filename = (file.filename or "").lower()
-    content_type = (file.content_type or "").lower()
-    is_pdf = filename.endswith(".pdf") or content_type == "application/pdf"
-    is_txt = filename.endswith(".txt") or content_type.startswith("text/plain")
-    if not (is_pdf or is_txt):
-        raise HTTPException(status_code=422, detail="Upload a PDF or TXT file.")
+def _extract_pdf_isolated(raw_bytes: bytes) -> tuple[str, str]:
+    """Run PDF extraction in a clean standalone subprocess with 5s & 256 MB caps (G2, G3, I2, I6)."""
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "app.web.pdf_worker",
+                str(MAX_PDF_PAGES),
+                str(MAX_RESUME_CHARS),
+            ],
+            input=raw_bytes,
+            capture_output=True,
+            timeout=PDF_EXTRACT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return ("timeout", "That PDF took too long to read. Try pasting the text instead.")
+    except Exception:
+        return ("error", "Could not read that PDF file.")
 
-    # Stream in chunks so oversized files are aborted before filling RAM.
+    try:
+        result = json.loads(proc.stdout.decode("utf-8"))
+    except Exception:
+        return ("error", "Could not read that PDF file.")
+    if result.get("status") == "ok":
+        return ("ok", str(result.get("text", "")))
+    return ("error", str(result.get("detail") or "Could not read that PDF file."))
+
+
+@router.post("/extract-resume")
+async def extract_resume(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
+) -> JSONResponse:
+    """Extract text from a raw PDF or UTF-8 TXT body in an isolated process (B6, G2, G3, I2-I6)."""
+    if not settings.enable_outbound or not await store.is_outbound_enabled():
+        raise HTTPException(status_code=403, detail=REFUSALS[ReserveOutcome.DISABLED][1])
+
+    # I3: Read raw file body directly (no multipart parser on the audio event loop!).
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Resume file must be 2 MB or smaller.")
     buf = bytearray()
-    while True:
-        chunk = await file.read(64 * 1024)
-        if not chunk:
-            break
+    async for chunk in request.stream():
         buf.extend(chunk)
         if len(buf) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Resume file must be 2 MB or smaller.")
 
     raw_bytes = bytes(buf)
-    if is_txt:
-        text = raw_bytes.decode("utf-8", errors="ignore").strip()
-    else:
-        try:
-            reader = PdfReader(io.BytesIO(raw_bytes))
-        except Exception:
-            raise HTTPException(status_code=422, detail="Could not read that PDF file.") from None
-        if len(reader.pages) > MAX_PDF_PAGES:
+    if not raw_bytes:
+        raise HTTPException(status_code=422, detail="Upload a PDF or TXT file.")
+
+    is_pdf = raw_bytes.startswith(b"%PDF-")
+    if is_pdf:
+        # I4: Never queue unbounded PDF uploads; return 503 immediately if worker is busy.
+        if _pdf_extract_lock.locked():
             raise HTTPException(
-                status_code=422,
-                detail=f"Keep PDF resumes to {MAX_PDF_PAGES} pages or fewer.",
+                status_code=503, detail="Resume reader is busy. Try again in a few seconds."
             )
-        pages = [(page.extract_text() or "").strip() for page in reader.pages]
-        text = "\n\n".join(p for p in pages if p).strip()
+        async with _pdf_extract_lock:
+            status_code_tag, payload_text = await asyncio.to_thread(
+                _extract_pdf_isolated, raw_bytes
+            )
+        if status_code_tag != "ok":
+            raise HTTPException(status_code=422, detail=payload_text)
+        text = payload_text
+    else:
+        # I3: Accept non-PDF only if valid UTF-8 text without NUL bytes.
+        if b"\x00" in raw_bytes:
+            raise HTTPException(status_code=422, detail="Upload a PDF or TXT file.")
+        try:
+            text = raw_bytes.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=422, detail="Upload a PDF or TXT file.") from None
 
     if not text:
         raise HTTPException(status_code=422, detail="No readable text found in that file.")
 
     truncated = len(text) > MAX_RESUME_CHARS
-    return {"text": text[:MAX_RESUME_CHARS], "truncated": truncated}
+    return JSONResponse(
+        {"text": text[:MAX_RESUME_CHARS], "truncated": truncated},
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @router.get("/session-status/{session_id}")
-async def session_status(session_id: str, store: CallStore = Depends(get_store)) -> dict[str, str]:
-    status = (
-        await store.get_status(session_id) if SESSION_ID_PATTERN.fullmatch(session_id) else None
+async def session_status(
+    session_id: str, store: CallStore = Depends(get_store)
+) -> JSONResponse:
+    session = (
+        await store.get_session_public(session_id)
+        if SESSION_ID_PATTERN.fullmatch(session_id)
+        else None
     )
-    if status is None:
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
-    return {"status": status}
+    return JSONResponse(
+        {
+            "status": session["status"],
+            "report_status": session["report_status"],
+            "has_recording": session["has_recording"],
+        },
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@router.get("/sessions/{session_id}/report")
+async def session_report(
+    session_id: str, store: CallStore = Depends(get_store)
+) -> JSONResponse:
+    """Return safe public session details and Milestone 3 coaching report (H10)."""
+    session = (
+        await store.get_session_public(session_id)
+        if SESSION_ID_PATTERN.fullmatch(session_id)
+        else None
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    return JSONResponse(session, headers=NO_STORE_HEADERS)
+
+
+def _parse_byte_range(range_header: str, total_size: int) -> tuple[int, int] | None:
+    """Parse a single HTTP Range header (`bytes=start-end`) into inclusive byte bounds."""
+    if not range_header.startswith("bytes="):
+        return None
+    spec = range_header[6:].split(",", 1)[0].strip()
+    if "-" not in spec:
+        return None
+    start_str, end_str = spec.split("-", 1)
+    if not start_str and not end_str:
+        return None
+    try:
+        if not start_str:
+            suffix = int(end_str)
+            if suffix <= 0:
+                return None
+            return max(0, total_size - suffix), total_size - 1
+        start = int(start_str)
+        end = int(end_str) if end_str else total_size - 1
+    except ValueError:
+        return None
+    if start < 0 or start >= total_size or end < start:
+        return None
+    return start, min(end, total_size - 1)
+
+
+@router.get("/sessions/{session_id}/audio")
+async def session_audio(
+    session_id: str,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
+) -> Response:
+    """Stream exact byte range from private GCS with HTTP Range (206) support (H7)."""
+    if not SESSION_ID_PATTERN.fullmatch(session_id):
+        raise HTTPException(status_code=404, detail="Recording not found.")
+    blob_name = await store.get_recording_blob(session_id)
+    if not blob_name:
+        raise HTTPException(status_code=404, detail="Recording not available.")
+
+    total = await get_recording_size(settings.gcs_recordings_bucket, blob_name)
+    if not total:
+        raise HTTPException(status_code=404, detail="Recording not available.")
+
+    range_header = request.headers.get("range", "").strip()
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if range_header:
+        parsed = _parse_byte_range(range_header, total)
+        if parsed is None:
+            raise HTTPException(
+                status_code=416,
+                detail="Requested range not satisfiable.",
+                headers={"Content-Range": f"bytes */{total}"},
+            )
+        start, end = parsed
+        chunk = await download_recording_range(
+            settings.gcs_recordings_bucket, blob_name, start=start, end=end
+        )
+        if chunk is None:
+            raise HTTPException(status_code=404, detail="Recording not available.")
+        return Response(
+            content=chunk,
+            status_code=206,
+            media_type="audio/wav",
+            headers={
+                **base_headers,
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Content-Length": str(len(chunk)),
+            },
+        )
+
+    wav_bytes = await download_recording_range(settings.gcs_recordings_bucket, blob_name)
+    if not wav_bytes:
+        raise HTTPException(status_code=404, detail="Recording not available.")
+    return Response(
+        content=wav_bytes,
+        status_code=200,
+        media_type="audio/wav",
+        headers={**base_headers, "Content-Length": str(len(wav_bytes))},
+    )
+
+
+@router.delete("/sessions/{session_id}/audio")
+async def delete_session_audio(
+    session_id: str,
+    settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
+) -> JSONResponse:
+    """Hide recording, delete from GCS, and clear blob name only on confirmed delete (H2)."""
+    if not SESSION_ID_PATTERN.fullmatch(session_id):
+        raise HTTPException(status_code=404, detail="Session not found.")
+    blob_name = await store.hide_recording(session_id)
+    if not blob_name:
+        return JSONResponse({"deleted": True}, headers=NO_STORE_HEADERS)
+    if settings.gcs_recordings_bucket:
+        deleted = await delete_recording(settings.gcs_recordings_bucket, blob_name)
+        if not deleted:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not delete the recording right now. Please try again.",
+            )
+    await store.finalize_recording_delete(session_id)
+    return JSONResponse({"deleted": True}, headers=NO_STORE_HEADERS)
