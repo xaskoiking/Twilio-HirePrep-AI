@@ -249,6 +249,36 @@ class CallStore:
         config = await self._backend.get(CONFIG_PATH) or {}
         return config.get("outbound_enabled") is True
 
+    async def consume_precheck_quota(
+        self, visitor: str, *, hourly_per_visitor: int = 5, daily_overall: int = 100
+    ) -> bool:
+        """Atomic rate limit for /verify-resume: 5/hr per visitor & 100/day overall (J3)."""
+        if not self._hash_key:
+            return False
+        now = self._clock()
+        hour_bucket = now.strftime("%Y%m%d%H")
+        day_bucket = now.strftime("%Y%m%d")
+        visitor_path = (
+            f"counters/precheck-{hour_bucket}-{keyed_hash(self._hash_key, 'visitor', visitor)}"
+        )
+        day_path = f"counters/precheck-{day_bucket}-total"
+
+        def _decide(docs: Docs) -> tuple[bool, Docs]:
+            config = docs[CONFIG_PATH] or {}
+            if config.get("outbound_enabled") is not True:
+                return False, {}
+            v_count = (docs[visitor_path] or {}).get("count", 0)
+            d_count = (docs[day_path] or {}).get("count", 0)
+            if v_count >= hourly_per_visitor or d_count >= daily_overall:
+                return False, {}
+            writes: Docs = {
+                visitor_path: {"count": v_count + 1, "expires_at": now + timedelta(hours=2)},
+                day_path: {"count": d_count + 1, "expires_at": now + timedelta(days=2)},
+            }
+            return True, writes
+
+        return await self._backend.transact([CONFIG_PATH, visitor_path, day_path], _decide)
+
     async def get_status(self, session_id: str) -> str | None:
         session = await self._backend.get(f"sessions/{session_id}")
         if session is None or session["expires_at"] <= self._clock():

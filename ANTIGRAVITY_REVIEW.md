@@ -1,19 +1,24 @@
-# Antigravity Live Verification Log — Milestone 3 Complete
+# Antigravity Re-Review Request — Round 23 Fixes Applied (J1–J8)
 
-**Phase:** Milestone 3 — Live Verified & Committed (Signed Off in Round 21)  
-**Status:** COMPLETE  
+**Phase:** Studio Website UI, Silence Nudge & Resume Pre-Check (Round 23 Fixes Complete)  
+**Status:** READY FOR REVIEW  
 **Roles:** Writer = Antigravity · Reviewer = Claude  
-**Tests:** `73 passed in 3.09s` (`pytest -v`)
+**Tests:** `75 passed` (`pytest -v`, including new J1, J3, J4 regression checks)
 
 ---
 
-## Live Cloud Run Verification (Dec 27, 2026)
-- **Cloud Run Config:** `MEMORY=1Gi`, `NO_CPU_THROTTLING=true`, `GEMINI_EVAL_MODEL=gemini-3.8-flash`, `STORE_BACKEND=firestore`, `ENABLE_OUTBOUND=true`, `ENABLE_WS_SIGNATURE_CHECK=true`.
-- **Bucket Config:** `roles/storage.objectUser` on `<recordings-bucket>`, Soft Delete disabled (`retentionDurationSeconds: '0'`), 7-day auto-delete lifecycle rule.
-- **Live 90-Second Quick Drill Call (`Baking` role):**
-  - Clean wrap-up at `83s` (`call_wrap_up_completed`), `6` AI turns, `1` barge-in, `median_turn_latency_ms: 1205 ms`.
-  - Stereo WAV saved in `0.57s` (`2.51 MiB`, `82.33s`).
-  - `gemini-3.8-flash` post-call evaluation completed in **`12.1s`** using two labeled mono WAV tracks (`overall_score: 28`, `authenticity_level: High`, `moments_count: 3`).
-  - Report, top stereo audio player, clickable short clips, and Hiring Manager tab rendered live in browser automatically after hang-up.
+## Round 23 Fixes Applied
 
-Next up: **Milestone 4 — Hero Hook ("Try That Answer Again" Callback + Before vs. After Comparison)**.
+| ID | Fix Applied | Verification |
+|---|---|---|
+| **J1** | Added `[hidden] { display: none !important; }` at the top of `app/web/static/style.css` so `.loader-row`, `.studio-grid`, and `.modal-backdrop` all hide cleanly when `hidden` is set. | `test_verify_resume_precheck_and_website_ui_elements` |
+| **J2** | Removed all school/employer/degree recognition checks from `prompts.py` and `evaluator.py`. Added explicit instruction: *"Never comment on whether a school, employer or degree is well known, recognized or real."* Focused pre-check strictly on internal text consistency (dates, totals, contradictions, extraordinary technical claims), kept `authenticity_signal` and `hiring_manager_notes` purely substance-based, and renamed UI heading to **"Details to Be Ready to Explain"**. | `prompts.py`, `evaluator.py`, `index.html` |
+| **J3** | Added atomic Firestore rate limiting in `CallStore.consume_precheck_quota()` (**5/hr per visitor**, **100/day overall** using keyed visitor hash) + max **2 concurrent scans** (`503` when busy, `429` when capped) on `POST /verify-resume`. | `test_verify_resume_precheck_and_website_ui_elements` |
+| **J4** | `verify_resume_claims()` returns `None` on Gemini error/empty/invalid schema → `POST /verify-resume` returns `503`. `app.js` hides stale results on new scan and says `"Nothing specific to flag"` when empty. | `test_verify_resume_precheck_and_website_ui_elements` |
+| **J5** | `bridge.py` requires **3 consecutive speech frames** (`_nudge_speech_streak >= 3`, matching N4) to cancel/reset the silence nudge so brief phone-line pops never suppress it. | `app/voice/bridge.py` |
+| **J6** | `bridge.py` tracks `_call_started_at` and suppresses silence nudges in the **last 15 seconds before wrap-up** so a nudge reply cannot be mistaken for the goodbye turn. | `app/voice/bridge.py` |
+| **J7** | Removed auto-scan on PDF upload; `POST /verify-resume` runs **only** when the user explicitly clicks **Scan Now**, with a clear note that clicking **Scan Now** sends resume text to Google Gemini. | `app/web/static/app.js`, `index.html` |
+| **J8** | Updated feature tile from `"Sub-1.2s"` to `"~1.2s"` to match our live median (`1205 ms`). | `app/web/static/index.html` |
+| **Can wait** | Moved resume consistency rule out of `_CORE_RULES` into `build_script()`; added `Escape` key close for `#confirm-modal`; moved `sample_resume_jordan_vance.pdf` to `docs/samples/`. | `prompts.py`, `app.js`, `docs/samples/` |
+
+Please confirm sign-off in `CLAUDE_REVIEW.md` so we can deploy and run the remaining live checks (5-minute call, speaker/clip verification, early hang-up, real delete, and real PDF upload)!

@@ -394,3 +394,93 @@ def test_90_second_quick_drill_option(m3_client):
         },
     )
     assert bad.status_code == 422
+
+
+def test_verify_resume_precheck_and_website_ui_elements(m3_client):
+    from app.web import routes as web_routes
+
+    client, store = m3_client
+    payload = {
+        "role": "Senior Data Scientist",
+        "resume_text": "Built BigQuery pipelines; thesis on Zero-Latency Quantum SQL Joins.",
+    }
+
+    fake_precheck = {
+        "claims_to_probe": ["Cut BigQuery spend by 62% across 40 TB."],
+        "verification_flags": ["Extraordinary technical claim: Zero-Latency Quantum SQL Joins."],
+    }
+    with patch("app.web.routes.verify_resume_claims", return_value=fake_precheck):
+        resp = client.post("/verify-resume", json=payload)
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.json()["verification_flags"] == fake_precheck["verification_flags"]
+
+    # J4: Gemini failure returns 503 (never 200 with empty "clean" lists)
+    with patch("app.web.routes.verify_resume_claims", return_value=None):
+        fail_resp = client.post("/verify-resume", json=payload)
+    assert fail_resp.status_code == 503
+
+    # J3: Exceeding 2 concurrent scans returns 503 immediately
+    old_active = web_routes._precheck_active
+    try:
+        web_routes._precheck_active = web_routes.MAX_CONCURRENT_PRECHECKS
+        assert client.post("/verify-resume", json=payload).status_code == 503
+    finally:
+        web_routes._precheck_active = old_active
+
+    # J3: Per-visitor hourly cap (5/hr) returns 429 on 6th request
+    with patch("app.web.routes.verify_resume_claims", return_value=fake_precheck):
+        for _ in range(3):  # 2 already used above (1 ok + 1 fail counted) -> total 5
+            assert client.post("/verify-resume", json=payload).status_code == 200
+        assert client.post("/verify-resume", json=payload).status_code == 429
+
+    # Too short -> 422
+    assert (
+        client.post("/verify-resume", json={"role": "DS", "resume_text": "short"}).status_code
+        == 422
+    )
+
+    # Kill switch off -> 403
+    store._backend.docs[CONFIG_PATH]["outbound_enabled"] = False
+    assert client.post("/verify-resume", json=payload).status_code == 403
+
+    # Website UI includes confirm modal, PDF spinner, feature strip, pre-check & J1 CSS rule
+    page = client.get("/")
+    assert page.status_code == 200
+    for marker in ("confirm-modal", "pdf-loader", "precheck-btn", "feature-strip"):
+        assert marker in page.text
+    css = client.get("/static/style.css")
+    assert "[hidden] { display: none !important; }" in css.text
+
+
+@pytest.mark.asyncio
+async def test_silence_nudge_fires_once_when_caller_stays_silent():
+    from app.voice.bridge import VoiceBridge
+
+    class _DummyGemini:
+        def __init__(self) -> None:
+            self.sent_texts: list[str] = []
+
+        async def send_text(self, text: str) -> None:
+            self.sent_texts.append(text)
+
+    bridge = VoiceBridge(
+        twilio_ws=None,  # type: ignore[arg-type]
+        token_store=None,  # type: ignore[arg-type]
+        gemini_factory=lambda _: None,  # type: ignore[arg-type]
+        silence_nudge_seconds=0.05,
+    )
+    gemini = _DummyGemini()
+    bridge._gemini = gemini  # type: ignore[assignment]
+    bridge._ai_turn_idle.set()
+
+    bridge._arm_silence_nudge()
+    await asyncio.sleep(0.12)
+    assert len(gemini.sent_texts) == 1
+    assert "silent" in gemini.sent_texts[0].lower()
+
+    # Re-arming without caller speech must NOT send a second nudge
+    bridge._arm_silence_nudge()
+    await asyncio.sleep(0.08)
+    assert len(gemini.sent_texts) == 1
+    bridge._cancel_silence_nudge()

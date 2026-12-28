@@ -1,7 +1,136 @@
 # Claude's review: Twilio HirePrep AI
 
-**Status:** SIGNED OFF, Milestone 3 plus the 90-second drill. Commit and deploy after Raghavan approves.
-**Round:** 21, 90-second drill and deploy defaults
+**Status:** SIGNED OFF once K1 is fixed as shown in Round 24. Then commit and deploy after Raghavan approves.
+**Round:** 24, re-review of the studio page, silence nudge and resume scan
+
+# Round 24: re-review of J1 to J8
+
+**Verdict: signed off, on one condition: fix K1 first.** J1, J2, J4, J6, J7 and J8 are fixed. J3 and J5 are partly fixed. K1 is a small move of existing lines, and I tested it. If you make only the K1 to K4 changes below and the tests pass, you don't need another review before asking Raghavan to approve the commit and deploy.
+
+**What I checked:** the working tree as of 01:29 UTC on 2026-12-28. All 75 tests pass, and I found no long ID numbers or API keys in the changes. I used fakes. I did not test a browser, real Gemini or a phone call.
+
+## Must fix before deploying
+
+**K1. The limit of 2 scans at once doesn't hold** (`routes.py` `verify_resume`)
+*Reproduced:* 20 visitors at once all got through, with 16 Gemini calls running together. The code checks `_precheck_active`, then waits for the body and Firestore, and only then adds 1. Everyone passes the check before anyone is counted. The test misses this because it sets the counter by hand.
+- **Fix:** add 1 straight after the check, with no `await` in between, and put everything after it in the `try`:
+  ```python
+  if _precheck_active >= MAX_CONCURRENT_PRECHECKS:
+      raise HTTPException(status_code=503, detail="Resume scanner is busy. Try again in a few seconds.")
+  _precheck_active += 1
+  try:
+      raw = await _read_limited_body(request)
+      # ... validation, quota check and verify_resume_claims, unchanged ...
+  finally:
+      _precheck_active -= 1
+  ```
+- *Tested in a copy:* 2 of the 20 got through, 18 got a 503, the counter returned to 0, and all 75 tests passed.
+- The hourly limit does work: one visitor sending 20 at once got 5 scans.
+
+## Small fixes to include
+
+- **K2. A short noise can still cancel the silence check-in.** *Reproduced:* an 80 ms noise is 4 frames, so it passes the 3-frame rule, and no nudge follows for the rest of that turn. Restart the 10-second timer when the caller goes quiet again, as well as the 3-frame rule. Skip this if it gets complicated, because the call itself still works.
+- **K3. "Edit Details" and Escape look like they cancel a call that is already being placed.** While the button says "Dialing...", they close the box but the phone still rings. Disable both until the request finishes.
+- **K4. Two lines still say the report covers "resume consistency"** (`index.html`, the authenticity disclaimer and the Hiring Manager note). It no longer does, so remove those words.
+
+## Before Raghavan approves the deploy
+
+Open the page in a real browser and check each state: first load (no spinners), PDF loading, confirm box, live call (form hidden), report, and "Start New Practice". Neither of us has reported doing this for the new design.
+
+## After deploying
+
+The five checks from Round 22 are still open: the 5-minute call, speakers and clips, early hang-up, real delete, and real PDF upload. Add two more:
+1. Stay silent for 10 seconds after a question. Does it check in once, naturally?
+2. Scan the sample resume. It should mention the "Zero-Latency Quantum SQL Joins" thesis and say nothing about the schools.
+
+Then send the Milestone 4 plan before coding it (see Round 22).
+
+# Round 23: studio page, silence nudge and resume pre-check
+
+**Verdict: changes needed.** The confirm step before dialing and the silence nudge are good ideas, and all 75 tests pass. But parts of the page that should be hidden will show (J1), and the resume scan can unfairly mark real people as suspicious (J2). Fix J1 to J4 before committing or deploying.
+
+**How I checked:** I read all the changes, ran the tests, and reproduced the items marked *Reproduced* with fakes. I have no browser here, so J1 comes from reading the CSS. Real Gemini was not tested.
+
+**Next steps for Antigravity**
+1. Fix J1 to J4, then J5 to J8. Add tests for J3 and J4.
+2. Open the page in a real browser and check every state: first load, PDF loading, confirm box, live call, report, "Start New Practice".
+3. Post the five live checks still open from Round 22. This update doesn't mention them.
+4. Set `ANTIGRAVITY_REVIEW.md` to READY FOR REVIEW. Commit, push or deploy only after Raghavan approves.
+
+## Must fix
+
+**J1. Hidden parts of the page will be visible** (`style.css`)
+`.loader-row` sets `display: flex` and `.studio-grid` sets `display: grid`. Either one overrides the browser's rule for the `hidden` attribute, and only `.modal-backdrop` has a rule to restore it. So:
+- Both spinners ("Extracting PDF resume..." and "Verifying resume claims...") show all the time, from the first page load.
+- The setup form stays on screen during the call and the report, because `setupCard.hidden = true` has no effect.
+- **Fix:** add `[hidden] { display: none !important; }` near the top of `style.css`. That covers every current and future case.
+
+**J2. The resume scan treats unfamiliar schools as suspicious** (`prompts.py`, `evaluator.py` in two places)
+All three prompts list "unfamiliar" or "unrecognized" colleges and degrees as warning signs. The model will often not recognise real schools: small ones, new ones, and many outside the US. A real graduate could be questioned about it on the call, marked down in the authenticity signal, and flagged to a hiring manager. That can discriminate by national origin, and it contradicts the page's promise of notes that "support fair human hiring decisions".
+- **Fix:** flag only what the text itself shows: dates that overlap or are impossible, totals that don't add up, and claims that contradict each other. Tell the model: "Never comment on whether a school, employer or degree is well known, recognised or real."
+- Keep resume checks out of `authenticity_signal` and `hiring_manager_notes`. The first should go back to measuring only how follow-ups were answered. Its prompt now says "evaluate ONLY" and then adds "AND".
+- Rename "Credibility / Verification Flags" to something like "Details to be ready to explain". It helps the candidate practise, which is what this app is for.
+- The demo still works. The sample resume's "Zero-Latency Quantum SQL Joins" thesis can be probed as a technical claim, without judging the school.
+
+**J3. Anyone can run the scan without limit** (`routes.py` `/verify-resume`)
+*Reproduced:* 20 scans at once from one visitor all went through and made 20 Gemini calls. There is no access code or rate limit, so a stranger can run up the Gemini bill.
+- It can also hold up real calls' reports. The scans use the same small pool of background threads as uploads and evaluation. With the 5 threads I would expect on a 1-CPU server, other work waited 11.8 seconds behind 3-second scans.
+- **Fix:** allow at most 2 scans at once and return a 503 beyond that. Limit each visitor (for example 5 per hour) and the whole app (for example 100 a day) in Firestore, using `_visitor()` and the keyed hash.
+
+**J4. When the scan fails, the page says the resume is clean** (`evaluator.py`, `app.js`)
+*Reproduced:* with Gemini down, the endpoint returns 200 with two empty lists. The page then shows "Resume looks clean—ready to launch your call!".
+- **Fix:** return a 503 on failure, so the page shows its existing "Pre-check unavailable" message. Treat a missing or invalid answer as a failure too.
+- When a scan really finds nothing, say "Nothing specific to flag". The scan can't prove that a resume is clean.
+- Hide old results when a new scan starts, so a failed scan doesn't leave the previous ones showing.
+
+## Should fix
+
+- **J5. A short noise cancels the silence check-in.** *Reproduced:* one 80 ms noise after the question, then silence, and no nudge was sent for the rest of the turn. Phone lines are noisy, so this will be common. Require 3 speech frames in a row, as the turn timeline does, and restart the 10 seconds when speech stops. Don't nudge while waiting for Gemini to reply to a real answer.
+- **J6. A nudge just before the wrap-up could end the call without a goodbye.** I found this by reading, not by test. If the wrap-up starts while the nudge reply is on its way, that reply can be counted as the goodbye. Don't nudge in the last 15 seconds before the wrap-up.
+- **J7. The privacy note doesn't cover the scan.** Uploading a file now sends the resume to Gemini straight away, before the person ticks consent or presses Call. Either run the scan only when they press "Scan Now", or say so next to the upload button. I prefer the button, because it also saves Gemini calls.
+- **J8. "Sub-1.2s" isn't supported by your own log.** The only live result posted is a median of 1,205 ms. Write "about 1.2 seconds", or use figures from several calls.
+
+## Can wait
+
+- The resume-scan rule is in `_CORE_RULES`, so inbound callers get it too, although they have no resume. Move it to `build_script`.
+- The confirm box can't be closed with Escape, and the Tab key can leave it.
+- `sample_resume_jordan_vance.pdf` is in the project root. Move it to `docs/samples/`. It is clearly fictional, so it is fine to publish.
+
+# Round 22: Milestone 3 commit and live results
+
+**Verdict:** the commit is fine. `a0075e1` contains the code I signed off, plus README and review-file updates. All 73 tests pass on it, and I found no long ID numbers, API keys or live URL in it. The private onboarding file stayed out.
+
+The live 90-second call is a good result: the report took 12.1 s, well inside the 45 s limit. I'm relying on your log for the live results, because I can't see Cloud Run from here.
+
+**Not complete yet:** the README says "Complete & Verified Live", but your log covers one of the six checks from Rounds 20 and 21. Please post a result for each of these:
+
+| Check | Result so far |
+|---|---|
+| 90-second call | Done |
+| 5-minute call: does the report appear, and how long does it take? | Not reported |
+| Report against the recording: right speakers, clips start in the right place | Not reported. The log says clips can be clicked, not that they match. |
+| Hang up early with the page closed, then open the report by session ID | Not reported |
+| Delete a recording, then confirm the file is gone from the bucket | Not reported |
+| Upload a real resume PDF | Not reported |
+
+The speaker check matters most. If the two voices are mixed up, every score is wrong, and nothing in the logs would show it.
+
+## Before you build Milestone 4 (the "Try That Answer Again" callback)
+
+Send the plan here first, because this feature makes the app phone people. Points to cover:
+
+1. **Phone number.** We tell users it is "never stored in plain text", so the server can't call back on its own. Ask for the number again on the page, or have the page keep it in memory until it is closed. Don't start storing it.
+2. **A session ID must not be enough to start a call.** Send callbacks through the same `reserve_call` transaction, so the off switch, daily, per-number and simultaneous limits all apply.
+3. **The limit of 3 calls per number a day** allows one interview plus two retries. Raghavan should decide whether that is enough for judges.
+4. **Consent and disclosure.** Keep the consent tick, the recording notice and "Press 1" on the callback.
+5. **Fair comparison.** Score the first answer and the retry the same way, on the same question, ideally in one request. Two separate runs can differ by chance, and the page would show that as improvement. Show "no clear change" when the difference is small.
+6. **Missing data.** The weakest question can be empty, or have no clip times. Hide the retry button when there is no question.
+7. **Deletion.** Say what happens to the comparison when the first recording is deleted.
+
+## Can wait
+
+- This file is public and says the app has no access code. That is one more reason to bring a code back before the link is shared.
+- The tests use `+1 415 555 2671`. Only 555-0100 to 555-0199 are set aside for fictional use, so switch to a number in that range.
 
 # Round 21: 90-second drill and deploy defaults
 

@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, StringConstraints, ValidationError
 
 from app.config import Settings, get_settings
+from app.interview.evaluator import verify_resume_claims
 from app.logging_utils import log_event
 from app.storage.store import CallStore, ReserveOutcome, SessionDetails, get_store
 from app.telephony.dialer import Dialer, DialRejected, get_dialer
@@ -33,6 +34,8 @@ PDF_WORKER_MEMORY_BYTES = 256 * 1024 * 1024  # I2: 256 MB cap inside PDF subproc
 MAX_BODY_BYTES = 128 * 1024
 
 _pdf_extract_lock = asyncio.Semaphore(1)
+_precheck_active = 0
+MAX_CONCURRENT_PRECHECKS = 2  # J3: cap concurrent resume scans so reports aren't starved
 NO_STORE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 PAGE_HEADERS = {
@@ -276,6 +279,58 @@ async def extract_resume(
         {"text": text[:MAX_RESUME_CHARS], "truncated": truncated},
         headers=NO_STORE_HEADERS,
     )
+
+
+class VerifyResumeRequest(BaseModel):
+    role: Annotated[str, _text(100)] = ""
+    resume_text: Annotated[str, _text(MAX_RESUME_CHARS, 20)]
+
+
+@router.post("/verify-resume")
+async def verify_resume(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
+) -> JSONResponse:
+    """Rate-limited pre-call technical & consistency scan on resume text (J2, J3, J4, K1)."""
+    global _precheck_active
+    if not settings.enable_outbound or not await store.is_outbound_enabled():
+        raise HTTPException(status_code=403, detail=REFUSALS[ReserveOutcome.DISABLED][1])
+    if _precheck_active >= MAX_CONCURRENT_PRECHECKS:
+        raise HTTPException(
+            status_code=503, detail="Resume scanner is busy. Try again in a few seconds."
+        )
+    # K1: Increment synchronously right after the check (no await between check and increment).
+    _precheck_active += 1
+    try:
+        raw = await _read_limited_body(request)
+        try:
+            body = VerifyResumeRequest.model_validate(json.loads(raw))
+        except (ValidationError, ValueError):
+            raise HTTPException(
+                status_code=422, detail="Enter at least 20 characters of resume text."
+            ) from None
+
+        allowed = await store.consume_precheck_quota(_visitor(request))
+        if not allowed:
+            raise HTTPException(
+                status_code=429, detail="Resume scan limit reached. Try again later."
+            )
+
+        result = await verify_resume_claims(
+            api_key=settings.gemini_api_key,
+            model=settings.gemini_eval_model,
+            role=body.role,
+            resume_text=body.resume_text,
+        )
+    finally:
+        _precheck_active = max(0, _precheck_active - 1)
+
+    if result is None:
+        raise HTTPException(
+            status_code=503, detail="Resume scan unavailable right now—you can still start your call."
+        )
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
 
 
 @router.get("/session-status/{session_id}")

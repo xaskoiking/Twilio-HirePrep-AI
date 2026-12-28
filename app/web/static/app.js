@@ -1,17 +1,23 @@
 (() => {
   const MAX_RESUME_CHARS = 8000;
   const POLL_MS = 2500;
+  const COMPLETED_GRACE_MS = 20000;
+  const MAX_ANALYZING_MS = 180000;
 
   const form = document.getElementById("call-form");
   const button = document.getElementById("call-button");
   const message = document.getElementById("message");
+  const roleInput = document.getElementById("role");
   const resumeInput = document.getElementById("resume");
   const resumeCount = document.getElementById("resume-count");
   const fileInput = document.getElementById("resume-file");
   const uploadStatus = document.getElementById("upload-status");
+  const pdfLoader = document.getElementById("pdf-loader");
+  const pdfLoaderText = document.getElementById("pdf-loader-text");
   const micButton = document.getElementById("mic-button");
   const micLabel = document.getElementById("mic-label");
 
+  const siteHero = document.getElementById("site-hero");
   const liveMission = document.getElementById("live-mission");
   const setupCard = document.getElementById("setup-card");
   const missionBadge = document.getElementById("mission-badge");
@@ -19,6 +25,24 @@
   const missionMessage = document.getElementById("mission-message");
   const newSessionBtn = document.getElementById("new-session-btn");
   const stepperItems = Array.from(document.querySelectorAll("#call-stepper .step"));
+
+  const briefRole = document.getElementById("brief-role");
+  const briefFormat = document.getElementById("brief-format");
+  const precheckBtn = document.getElementById("precheck-btn");
+  const precheckLoader = document.getElementById("precheck-loader");
+  const precheckEmpty = document.getElementById("precheck-empty");
+  const precheckResults = document.getElementById("precheck-results");
+  const precheckFlagsWrap = document.getElementById("precheck-flags-wrap");
+  const precheckFlags = document.getElementById("precheck-flags");
+  const precheckClaimsWrap = document.getElementById("precheck-claims-wrap");
+  const precheckClaims = document.getElementById("precheck-claims");
+
+  const confirmModal = document.getElementById("confirm-modal");
+  const confirmPhoneDisplay = document.getElementById("confirm-phone-display");
+  const confirmRole = document.getElementById("confirm-role");
+  const confirmSession = document.getElementById("confirm-session");
+  const confirmCancelBtn = document.getElementById("confirm-cancel-btn");
+  const confirmDialBtn = document.getElementById("confirm-dial-btn");
 
   const audioDeck = document.getElementById("audio-deck");
   const audioEl = document.getElementById("report-audio");
@@ -46,14 +70,18 @@
   const hmNotes = document.getElementById("hm-notes");
 
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-  const COMPLETED_GRACE_MS = 20000;
-  const MAX_ANALYZING_MS = 180000;
   let activeSessionId = null;
   let pollTimer = null;
   let clipStopAt = null;
   let audioLoadedForSession = null;
   let completedNoneSince = null;
   let analyzingSince = null;
+  let isUploadingPdf = false;
+  let isDialing = false;
+  let pendingCallPayload = null;
+
+  const ROUND_LABELS = { recruiter: "Recruiter", technical: "Technical", bar_raiser: "Bar Raiser" };
+  const STYLE_LABELS = { soft: "Soft", hard: "Hard", tough: "Tough" };
 
   // --- Tabs ---
   function selectTab(tab) {
@@ -67,6 +95,20 @@
   }
   tabs.forEach((t) => t.addEventListener("click", () => selectTab(t)));
 
+  // --- Live Dossier Sync ---
+  function syncBrief() {
+    const fd = new FormData(form);
+    const roleVal = String(fd.get("role") || "").trim();
+    const roundVal = ROUND_LABELS[String(fd.get("round") || "recruiter")] || "Recruiter";
+    const styleVal = STYLE_LABELS[String(fd.get("difficulty") || "hard")] || "Hard";
+    const durVal = Number(fd.get("duration_seconds") || 300) === 90 ? "90 sec" : "5 min";
+    briefRole.textContent = roleVal || "Not set yet";
+    briefFormat.textContent = `${roundVal} · ${styleVal} · ${durVal}`;
+  }
+  form.addEventListener("input", syncBrief);
+  form.addEventListener("change", syncBrief);
+  syncBrief();
+
   // --- Resume Counter ---
   function updateCount() {
     resumeCount.textContent = String(resumeInput.value.length);
@@ -74,11 +116,78 @@
   resumeInput.addEventListener("input", updateCount);
   updateCount();
 
-  // --- PDF / TXT Resume Upload (I3: raw body, no multipart) ---
+  // --- Pre-Call AI Resume & Credibility Scan ---
+  async function runResumePrecheck() {
+    const text = resumeInput.value.trim();
+    if (text.length < 20) {
+      precheckEmpty.hidden = false;
+      precheckEmpty.textContent = "Add at least 20 characters of resume text to scan.";
+      precheckResults.hidden = true;
+      return;
+    }
+    precheckBtn.disabled = true;
+    precheckLoader.hidden = false;
+    precheckEmpty.hidden = true;
+    // J4: Hide old results while a new scan runs so a failed scan never leaves stale data showing.
+    precheckResults.hidden = true;
+    try {
+      const resp = await fetch("/verify-resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: roleInput.value.trim(), resume_text: text }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        precheckEmpty.hidden = false;
+        precheckEmpty.textContent = err.detail || "Pre-check unavailable right now—you can still start your call.";
+        return;
+      }
+      const data = await resp.json();
+      const flags = Array.isArray(data.verification_flags) ? data.verification_flags : [];
+      const claims = Array.isArray(data.claims_to_probe) ? data.claims_to_probe : [];
+
+      precheckFlags.replaceChildren();
+      flags.forEach((f) => {
+        const li = document.createElement("li");
+        li.textContent = f;
+        precheckFlags.appendChild(li);
+      });
+      precheckFlagsWrap.hidden = flags.length === 0;
+
+      precheckClaims.replaceChildren();
+      claims.forEach((c) => {
+        const li = document.createElement("li");
+        li.textContent = c;
+        precheckClaims.appendChild(li);
+      });
+      precheckClaimsWrap.hidden = claims.length === 0;
+
+      if (flags.length === 0 && claims.length === 0) {
+        precheckEmpty.hidden = false;
+        precheckEmpty.textContent = "Nothing specific to flag—ready to launch your call!";
+        precheckResults.hidden = true;
+      } else {
+        precheckResults.hidden = false;
+      }
+    } catch {
+      precheckEmpty.hidden = false;
+      precheckEmpty.textContent = "Pre-check skipped due to network error—you can still call.";
+    } finally {
+      precheckLoader.hidden = true;
+      precheckBtn.disabled = false;
+    }
+  }
+  precheckBtn.addEventListener("click", runResumePrecheck);
+
+  // --- PDF / TXT Resume Upload (I3: raw body + loading spinner locking Call Me Now) ---
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
-    uploadStatus.textContent = "Extracting text in memory...";
+    isUploadingPdf = true;
+    button.disabled = true;
+    pdfLoader.hidden = false;
+    pdfLoaderText.textContent = `Extracting "${file.name}" in isolated sandbox...`;
+    uploadStatus.textContent = "";
     try {
       const resp = await fetch("/extract-resume", {
         method: "POST",
@@ -92,12 +201,16 @@
       }
       resumeInput.value = data.text || "";
       updateCount();
+      // J7: Do not auto-send resume to Gemini on upload; let the user click Scan Now or Call Me Now.
       uploadStatus.textContent = data.truncated
-        ? "Resume loaded (trimmed to 8,000 characters). Original file discarded."
-        : "Resume loaded into box. Original file discarded.";
+        ? "Resume loaded (trimmed to 8,000 characters). Original file discarded. Click Scan Now to preview claims."
+        : "Resume loaded into box. Original file discarded. Click Scan Now to preview claims.";
     } catch {
       uploadStatus.textContent = "Upload failed. Try pasting text instead.";
     } finally {
+      isUploadingPdf = false;
+      pdfLoader.hidden = true;
+      button.disabled = false;
       fileInput.value = "";
     }
   });
@@ -187,7 +300,7 @@
     }
   });
 
-  // --- Delete Recording (H2: honest error handling & retry on 502) ---
+  // --- Delete Recording (H2) ---
   deleteAudioBtn.addEventListener("click", async () => {
     const sid = activeSessionId;
     if (!sid) return;
@@ -217,7 +330,7 @@
     }
   });
 
-  // --- Render Milestone 3 Report ---
+  // --- Render Report ---
   function setMetric(idPrefix, value) {
     const val = Math.max(0, Math.min(100, Number(value) || 0));
     const numEl = document.getElementById(`m-${idPrefix}`);
@@ -269,7 +382,6 @@
     (report.moments || []).forEach((item) => {
       const card = document.createElement("article");
       card.className = "moment-card";
-
       const head = document.createElement("div");
       head.className = "moment-head";
 
@@ -288,7 +400,6 @@
       }
 
       card.appendChild(head);
-
       if (item.strength) {
         const p = document.createElement("p");
         p.className = "moment-row";
@@ -314,7 +425,6 @@
       momentsList.appendChild(card);
     });
 
-    // Sync Hiring Manager Tab with real post-call notes
     hmBadge.textContent = "Live Post-Call Summary";
     hmCandidate.textContent = session.candidate_name || "Practice Candidate";
     hmRole.textContent = session.role || "Role";
@@ -331,8 +441,7 @@
   }
 
   function ensureAudioLoaded(sessionId, hasRecording) {
-    if (!hasRecording) return;
-    if (audioLoadedForSession === sessionId) return;
+    if (!hasRecording || audioLoadedForSession === sessionId) return;
     audioLoadedForSession = sessionId;
     audioDeletedNote.hidden = true;
     audioDeck.hidden = false;
@@ -365,11 +474,8 @@
         const st = data.status;
         const rep = data.report_status || "none";
 
-        if (data.has_recording) {
-          ensureAudioLoaded(sid, true);
-        }
+        if (data.has_recording) ensureAudioLoaded(sid, true);
 
-        // H1: Always check report_status BEFORE call status so lost Twilio callbacks never stall UI.
         if (rep === "ready") {
           setStepper(4);
           missionBadge.textContent = "Report Ready";
@@ -400,16 +506,14 @@
             setStepper(3);
             missionBadge.textContent = "Analysis Timed Out";
             missionTitle.textContent = "Report took too long to generate";
-            missionMessage.textContent = data.has_recording
-              ? "Your recording is ready above, but the report did not finish in time."
-              : "The server may have restarted while grading. Please try a new practice call.";
+            missionMessage.textContent = "The server may have restarted while grading. Please try a new practice call.";
             newSessionBtn.hidden = false;
             shouldContinue = false;
           } else {
             setStepper(2);
             missionBadge.textContent = "Gemini Evaluating";
             missionTitle.textContent = "Analyzing your interview...";
-            missionMessage.textContent = "Scoring technical depth, evidence, authenticity signal, and timestamped clips (~10 seconds).";
+            missionMessage.textContent = "Scoring technical depth, evidence, authenticity signal, and timestamped clips (~12 seconds).";
           }
         } else if (rep === "pending" && st === "completed") {
           if (!analyzingSince) analyzingSince = Date.now();
@@ -435,7 +539,6 @@
           missionTitle.textContent = "Live interview in progress";
           missionMessage.textContent = "Speak naturally—interrupt anytime. Your report will appear right here when you hang up.";
         } else if (st === "completed") {
-          // H1: Grace period (20s) in case Twilio completed arrived before media_stream marked analyzing.
           if (!completedNoneSince) completedNoneSince = Date.now();
           if (Date.now() - completedNoneSince < COMPLETED_GRACE_MS) {
             setStepper(2);
@@ -475,12 +578,12 @@
     completedNoneSince = null;
     analyzingSince = null;
     clipStopAt = null;
-    // H9: Pause and clear any playing audio when starting a new session.
     audioEl.pause();
     audioEl.removeAttribute("src");
     audioEl.load();
     liveMission.hidden = true;
     setupCard.hidden = false;
+    siteHero.hidden = false;
     reportRoot.hidden = true;
     audioDeck.hidden = true;
     audioDeletedNote.hidden = true;
@@ -488,12 +591,31 @@
     button.disabled = false;
   });
 
-  // --- Submit Outbound Call ---
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    button.disabled = true;
-    message.hidden = true;
+  // --- Confirmation Modal Flow (K3: disable cancel/Esc while dialing) ---
+  function closeConfirmModal(force) {
+    if (isDialing && !force) return;
+    confirmModal.hidden = true;
+    pendingCallPayload = null;
+    confirmCancelBtn.disabled = false;
+    confirmDialBtn.disabled = false;
+    confirmDialBtn.textContent = "Confirm & Ring My Phone";
+  }
 
+  confirmCancelBtn.addEventListener("click", () => closeConfirmModal(false));
+  confirmModal.addEventListener("click", (e) => {
+    if (e.target === confirmModal) closeConfirmModal(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !confirmModal.hidden) closeConfirmModal(false);
+  });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (isUploadingPdf) {
+      showFormMessage("Please wait for your PDF resume to finish loading.", true);
+      return;
+    }
+    message.hidden = true;
     const fd = new FormData(form);
     const payload = {
       request_id: crypto.randomUUID(),
@@ -508,6 +630,26 @@
       consent: fd.get("consent") === "on",
     };
 
+    pendingCallPayload = payload;
+    confirmPhoneDisplay.textContent = payload.phone;
+    confirmRole.textContent = payload.role;
+    const rLabel = ROUND_LABELS[payload.round] || payload.round;
+    const sLabel = STYLE_LABELS[payload.difficulty] || payload.difficulty;
+    const dLabel = payload.duration_seconds === 90 ? "90 sec" : "5 min";
+    confirmSession.textContent = `${rLabel} · ${sLabel} · ${dLabel}`;
+    confirmModal.hidden = false;
+    confirmDialBtn.focus();
+  });
+
+  confirmDialBtn.addEventListener("click", async () => {
+    if (!pendingCallPayload || isDialing) return;
+    const payload = pendingCallPayload;
+    isDialing = true;
+    confirmCancelBtn.disabled = true;
+    confirmDialBtn.disabled = true;
+    confirmDialBtn.textContent = "Dialing...";
+    button.disabled = true;
+
     try {
       const resp = await fetch("/outbound-call", {
         method: "POST",
@@ -515,6 +657,8 @@
         body: JSON.stringify(payload),
       });
       const data = await resp.json();
+      isDialing = false;
+      closeConfirmModal(true);
       if (!resp.ok) {
         showFormMessage(data.detail || "Could not start the call.", true);
         button.disabled = false;
@@ -526,6 +670,7 @@
       completedNoneSince = null;
       analyzingSince = null;
       setupCard.hidden = true;
+      siteHero.hidden = true;
       liveMission.hidden = false;
       reportRoot.hidden = true;
       audioDeck.hidden = true;
@@ -538,6 +683,8 @@
       stopPolling();
       pollSession(activeSessionId);
     } catch {
+      isDialing = false;
+      closeConfirmModal(true);
       showFormMessage("Network error. Please try again.", true);
       button.disabled = false;
     }

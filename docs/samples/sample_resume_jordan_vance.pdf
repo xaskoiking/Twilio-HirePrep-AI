@@ -1,0 +1,61 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj
+6 0 obj << /Length 1966 >> stream
+BT
+/F2 18 Tf 54 745 Td (JORDAN VANCE) Tj
+-54 -745 Td
+/F1 10 Tf 54 719 Td (Senior Data Scientist  |  Seattle, WA  |  jordan.vance.demo@example.com) Tj
+-54 -719 Td
+/F2 12 Tf 54 695 Td (SUMMARY) Tj
+-54 -695 Td
+/F1 10 Tf 54 678 Td (Data Scientist with 6+ years of experience building scalable BigQuery pipelines, causal) Tj
+-54 -678 Td
+/F1 10 Tf 54 664 Td (A/B testing frameworks, and real-time churn models for e-commerce and fintech teams.) Tj
+-54 -664 Td
+/F2 12 Tf 54 640 Td (EDUCATION) Tj
+-54 -640 Td
+/F2 10 Tf 54 623 Td (M.S. in Applied Data Science & Cloudology - Pacific Horizon Institute of Technology \(2020\)) Tj
+-54 -623 Td
+/F1 10 Tf 54 609 Td (Campus: New Cascadia, WA  |  GPA: 3.95 / 4.00  |  Thesis: Zero-Latency Quantum SQL Joins) Tj
+-54 -609 Td
+/F2 10 Tf 54 595 Td (B.S. in Computational Statistics - Silvercrest Fictional State University \(2018\)) Tj
+-54 -595 Td
+/F2 12 Tf 54 571 Td (EXPERIENCE) Tj
+-54 -571 Td
+/F2 10 Tf 54 554 Td (Senior Data Scientist, Nimbus Retail Analytics \(2022 - Present\)) Tj
+-54 -554 Td
+/F1 10 Tf 54 540 Td (- Cut BigQuery warehouse spend by 62% by redesigning partitioned and clustered tables across 40 TB.) Tj
+-54 -540 Td
+/F1 10 Tf 54 526 Td (- Built a real-time customer churn model \(XGBoost + Vertex AI\) boosting quarterly retention by 14%.) Tj
+-54 -526 Td
+/F1 10 Tf 54 512 Td (- Designed multi-armed bandit pricing experiments across 3.2M weekly active shoppers.) Tj
+-54 -512 Td
+/F2 10 Tf 54 498 Td (Data Scientist, Stratos FinTech Labs \(2020 - 2022\)) Tj
+-54 -498 Td
+/F1 10 Tf 54 484 Td (- Deployed streaming fraud detection via Pub/Sub and Dataflow with sub-120ms p99 scoring latency.) Tj
+-54 -484 Td
+/F1 10 Tf 54 470 Td (- Automated executive KPI forecasting in Python and SQL, saving analysts 18 hours per week.) Tj
+-54 -470 Td
+/F2 12 Tf 54 446 Td (TECHNICAL SKILLS) Tj
+-54 -446 Td
+/F1 10 Tf 54 429 Td (Python, SQL, Google BigQuery, Vertex AI, PyTorch, XGBoost, Spark, Pub/Sub, dbt, A/B Testing) Tj
+-54 -429 Td
+ET
+endstream endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+trailer << /Size 7 /Root 1 0 R >>
+startxref
+2414
+%%EOF

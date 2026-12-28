@@ -51,6 +51,7 @@ class VoiceBridge:
         gemini_connect_timeout_seconds: float = 10.0,
         wrap_up_wait_turn_seconds: float = 10.0,
         script_timeout_seconds: float = 3.0,
+        silence_nudge_seconds: float = 10.0,
         recorder: StereoCallRecorder | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
@@ -66,6 +67,7 @@ class VoiceBridge:
         self._gemini_connect_timeout_seconds = gemini_connect_timeout_seconds
         self._wrap_up_wait_turn_seconds = wrap_up_wait_turn_seconds
         self._script_timeout_seconds = script_timeout_seconds
+        self._silence_nudge_seconds = silence_nudge_seconds
 
         self.call_sid: str | None = None
         self.stream_sid: str | None = None
@@ -83,6 +85,11 @@ class VoiceBridge:
         self._wrapping_up = False
         self._goodbye_turn_started = False
         self._goodbye_done = asyncio.Event()
+        self._caller_spoke_since_ai = False
+        self._nudged_this_turn = False
+        self._nudge_speech_streak = 0
+        self._call_started_at: float | None = None
+        self._nudge_task: asyncio.Task[Any] | None = None
 
     async def _authenticate_start(self) -> bool:
         """Wait up to start_timeout_seconds for Twilio `start` and validate stream_token (M3)."""
@@ -126,6 +133,7 @@ class VoiceBridge:
             return
 
         # M3: Start overall call timer immediately once token is accepted.
+        self._call_started_at = asyncio.get_running_loop().time()
         timer_task = asyncio.create_task(self._call_timer(), name="call_timer")
         io_tasks: list[asyncio.Task[Any]] = []
         try:
@@ -183,6 +191,7 @@ class VoiceBridge:
                 if exc and not isinstance(exc, asyncio.CancelledError):
                     raise exc
         finally:
+            self._cancel_silence_nudge()
             if not timer_task.done():
                 timer_task.cancel()
                 await asyncio.gather(timer_task, return_exceptions=True)
@@ -211,8 +220,16 @@ class VoiceBridge:
                             self.recorder.add_caller_mulaw(ts_ms, mulaw_bytes)
                         except Exception:
                             pass
-                    # M1 & M2: Detect real caller speech so silent frames don't reset latency timer
+                    # M1, M2 & J5: Require 3 consecutive speech frames (60 ms) so line noise never cancels nudge
                     has_speech = is_speech_mulaw(mulaw_bytes)
+                    if has_speech:
+                        self._nudge_speech_streak += 1
+                        if self._nudge_speech_streak >= 3:
+                            self._caller_spoke_since_ai = True
+                            self._nudged_this_turn = False
+                            self._cancel_silence_nudge()
+                    else:
+                        self._nudge_speech_streak = 0
                     self.timeline.record_caller_audio(ts_ms, has_speech=has_speech)
                     pcm_16k = self._caller_conv.convert(mulaw_bytes)
                     if pcm_16k:
@@ -230,6 +247,8 @@ class VoiceBridge:
                         self._ai_turn_idle.set()
                         if self._wrapping_up and self._goodbye_turn_started:
                             self._goodbye_done.set()
+                        else:
+                            self._arm_silence_nudge()
             elif event == "stop":
                 log_event("twilio_stream_stopped", call_id=self.call_sid)
                 self._stop_event.set()
@@ -257,6 +276,7 @@ class VoiceBridge:
                 mulaw_out = self._ai_conv.convert(ev.audio_pcm_24k)
                 if mulaw_out:
                     self._ai_turn_idle.clear()
+                    self._cancel_silence_nudge()
                     if self._wrapping_up:
                         self._goodbye_turn_started = True
                     await self._send_twilio_audio(mulaw_out)
@@ -272,10 +292,65 @@ class VoiceBridge:
                     self._ai_turn_idle.set()
                     if self._wrapping_up and self._goodbye_turn_started:
                         self._goodbye_done.set()
+                    else:
+                        self._arm_silence_nudge()
 
         # Gemini stream closed cleanly or unexpectedly
         log_event("gemini_stream_closed", call_id=self.call_sid)
         self._stop_event.set()
+
+    def _cancel_silence_nudge(self) -> None:
+        if self._nudge_task is not None and not self._nudge_task.done():
+            self._nudge_task.cancel()
+        self._nudge_task = None
+
+    def _arm_silence_nudge(self) -> None:
+        if (
+            self._silence_nudge_seconds <= 0
+            or self._wrapping_up
+            or self._stop_event.is_set()
+            or self._nudged_this_turn
+        ):
+            return
+        self._caller_spoke_since_ai = False
+        self._cancel_silence_nudge()
+        self._nudge_task = asyncio.create_task(
+            self._silence_nudge_watcher(), name="silence_nudge"
+        )
+
+    async def _silence_nudge_watcher(self) -> None:
+        """Gently nudge the caller once if dead silence lasts past silence_nudge_seconds."""
+        try:
+            await asyncio.sleep(self._silence_nudge_seconds)
+            if (
+                self._stop_event.is_set()
+                or self._wrapping_up
+                or self._caller_spoke_since_ai
+                or self._nudged_this_turn
+                or not self._ai_turn_idle.is_set()
+                or self._gemini is None
+            ):
+                return
+            # J6: Never nudge in the last 15 seconds before wrap-up so a nudge reply isn't mistaken for goodbye.
+            if self._call_started_at is not None:
+                elapsed = asyncio.get_running_loop().time() - self._call_started_at
+                if elapsed >= self._wrap_up_seconds - 15.0:
+                    return
+            self._nudged_this_turn = True
+            log_event("silence_nudge_sent", call_id=self.call_sid)
+            await self._gemini.send_text(
+                "The candidate has been silent for about 10 seconds. Gently check in "
+                "or offer to rephrase your last question in one short, natural sentence."
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            log_event(
+                "silence_nudge_failed",
+                severity="WARNING",
+                call_id=self.call_sid,
+                error_type=type(exc).__name__,
+            )
 
     async def _send_twilio_audio(self, mulaw_bytes: bytes) -> None:
         if not self.stream_sid:
