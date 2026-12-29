@@ -37,6 +37,7 @@ CALL_SETUP_SECONDS = 120
 
 # Status only moves forward: Twilio callbacks can arrive out of order.
 STATUS_RANK = {
+    "scheduled": -1,
     "reserved": 0,
     "dialing": 1,
     "ringing": 2,
@@ -47,8 +48,11 @@ STATUS_RANK = {
     "no_answer": 5,
     "failed": 5,
     "canceled": 5,
+    "missed": 5,
+    "expired": 5,
 }
 TERMINAL_RANK = 5
+SCHEDULED_EXPIRY_GRACE = timedelta(minutes=12)
 
 
 class ReserveOutcome(Enum):
@@ -71,6 +75,8 @@ class SessionDetails:
     resume_text: str = ""
     candidate_name: str = ""
     max_call_seconds: int = 300
+    session_type: str = "practice"
+    organizer_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -175,6 +181,9 @@ class CallStore:
                     "difficulty": details.difficulty,
                     "topics": details.topics,
                     "max_call_seconds": details.max_call_seconds,
+                    "session_type": details.session_type,
+                    "organizer_name": details.organizer_name,
+                    "scheduled_for": None,
                     "status": "reserved",
                     "call_sid": None,
                     "recording_blob": None,
@@ -203,6 +212,181 @@ class CallStore:
             ],
             _decide,
         )
+
+    async def verify_hr_access_code(self, *, visitor: str, access_code: str) -> ReserveOutcome:
+        """Verify Hiring Manager access code with 15-min per-visitor (5) and global (100) lockout."""
+        if not self._hash_key:
+            return ReserveOutcome.DISABLED
+        now = self._clock()
+        window = int(now.timestamp()) // ATTEMPT_WINDOW_SECONDS
+        visitor_path = f"attempts/hr-{window}-{keyed_hash(self._hash_key, 'hr_visitor', visitor)}"
+        overall_path = f"attempts/hr-{window}-overall"
+        submitted_hash = keyed_hash(self._hash_key, "hr_code", access_code.strip())
+
+        def _check(docs: Docs) -> tuple[ReserveOutcome, Docs]:
+            config = docs[CONFIG_PATH] or {}
+            expected_hash = config.get("hr_access_code_hash")
+            if not expected_hash or not isinstance(expected_hash, str):
+                return ReserveOutcome.DISABLED, {}
+            v_count = (docs[visitor_path] or {}).get("count", 0)
+            o_count = (docs[overall_path] or {}).get("count", 0)
+            if v_count >= MAX_WRONG_CODES_PER_VISITOR or o_count >= MAX_WRONG_CODES_OVERALL:
+                return ReserveOutcome.LOCKED_OUT, {}
+            if hmac.compare_digest(submitted_hash, expected_hash):
+                return ReserveOutcome.RESERVED, {}
+            exp = now + timedelta(seconds=ATTEMPT_WINDOW_SECONDS * 2)
+            writes: Docs = {
+                visitor_path: {"count": v_count + 1, "expires_at": exp},
+                overall_path: {"count": o_count + 1, "expires_at": exp},
+            }
+            return ReserveOutcome.BAD_CODE, writes
+
+        return await self._backend.transact([CONFIG_PATH, visitor_path, overall_path], _check)
+
+    async def schedule_call(
+        self,
+        *,
+        phone_e164: str,
+        request_id: str,
+        delay_seconds: int,
+        details: SessionDetails,
+    ) -> Reservation:
+        """Count daily/per-number limits and create a `scheduled` session WITHOUT taking a live slot (P2)."""
+        if not self._hash_key:
+            return Reservation(ReserveOutcome.DISABLED)
+
+        now = self._clock()
+        day = now.strftime("%Y%m%d")
+        request_path = f"requests/{keyed_hash(self._hash_key, 'request', request_id)}"
+        day_path = f"counters/{day}-total"
+        number_path = f"counters/{day}-{keyed_hash(self._hash_key, 'phone', phone_e164)}"
+        session_id = secrets.token_hex(16)
+        scheduled_for = now + timedelta(seconds=max(0, delay_seconds))
+
+        def _decide(docs: Docs) -> tuple[Reservation, Docs]:
+            config = docs[CONFIG_PATH] or {}
+            if config.get("outbound_enabled") is not True:
+                return Reservation(ReserveOutcome.DISABLED), {}
+
+            previous = docs[request_path]
+            if previous:
+                return Reservation(ReserveOutcome.DUPLICATE, previous["session_id"]), {}
+
+            day_count = (docs[day_path] or {}).get("count", 0)
+            if day_count >= config.get("daily_call_cap", DEFAULT_DAILY_CALL_CAP):
+                return Reservation(ReserveOutcome.DAILY_CAP), {}
+            number_count = (docs[number_path] or {}).get("count", 0)
+            if number_count >= config.get("per_number_daily_cap", DEFAULT_PER_NUMBER_DAILY_CAP):
+                return Reservation(ReserveOutcome.NUMBER_CAP), {}
+
+            counter_expiry = now + timedelta(days=3)
+            writes: Docs = {
+                day_path: {"count": day_count + 1, "expires_at": counter_expiry},
+                number_path: {"count": number_count + 1, "expires_at": counter_expiry},
+                request_path: {"session_id": session_id, "expires_at": now + REQUEST_TTL},
+                f"sessions/{session_id}": {
+                    "candidate_name": details.candidate_name,
+                    "role": details.role,
+                    "round": details.round,
+                    "difficulty": details.difficulty,
+                    "topics": details.topics,
+                    "max_call_seconds": details.max_call_seconds,
+                    "session_type": details.session_type,
+                    "organizer_name": details.organizer_name,
+                    "scheduled_for": scheduled_for,
+                    "status": "scheduled",
+                    "call_sid": None,
+                    "recording_blob": None,
+                    "recording_deleted": False,
+                    "duration_sec": None,
+                    "report_status": "none",
+                    "report": None,
+                    "created_at": now,
+                    "expires_at": now + SESSION_TTL,
+                },
+            }
+            if details.resume_text:
+                writes[f"resumes/{session_id}"] = {
+                    "text": details.resume_text,
+                    "expires_at": now + RESUME_TTL,
+                }
+            return Reservation(ReserveOutcome.RESERVED, session_id), writes
+
+        return await self._backend.transact(
+            [CONFIG_PATH, request_path, day_path, number_path], _decide
+        )
+
+    async def claim_scheduled(self, session_id: str) -> str:
+        """Atomically transition `scheduled` -> `reserved` + take a live slot (P1).
+
+        Returns one of: 'claimed', 'busy', 'disabled', 'not_scheduled'.
+        """
+        session_path = f"sessions/{session_id}"
+        now = self._clock()
+
+        def _claim(docs: Docs) -> tuple[str, Docs]:
+            session = docs[session_path]
+            if session is None or session["expires_at"] <= now:
+                return "not_scheduled", {}
+            if session.get("status") != "scheduled":
+                return "not_scheduled", {}
+            # R2: Never claim a session that already reads as expired on the page.
+            scheduled_for = session.get("scheduled_for")
+            if isinstance(scheduled_for, datetime) and now > scheduled_for + SCHEDULED_EXPIRY_GRACE:
+                return "not_scheduled", {}
+
+            config = docs[CONFIG_PATH] or {}
+            if config.get("outbound_enabled") is not True:
+                updated = dict(session)
+                updated["status"] = "canceled"
+                return "disabled", {session_path: updated, f"resumes/{session_id}": None}
+
+            slots = _live_slots(docs[SLOTS_PATH], now)
+            if len(slots) >= config.get("max_concurrent_calls", self._default_max_concurrent):
+                return "busy", {}
+
+            slots[session_id] = self._slot_expiry(now)
+            updated = dict(session)
+            updated["status"] = "reserved"
+            return "claimed", {session_path: updated, SLOTS_PATH: {"slots": slots}}
+
+        return await self._backend.transact([CONFIG_PATH, session_path, SLOTS_PATH], _claim)
+
+    async def cancel_scheduled(self, session_id: str) -> bool:
+        """Atomically cancel a `scheduled` session and delete its stored resume (P1)."""
+        session_path = f"sessions/{session_id}"
+        resume_path = f"resumes/{session_id}"
+        now = self._clock()
+
+        def _cancel(docs: Docs) -> tuple[bool, Docs]:
+            session = docs[session_path]
+            if session is None or session["expires_at"] <= now:
+                return False, {}
+            if session.get("status") != "scheduled":
+                return False, {}
+            updated = dict(session)
+            updated["status"] = "canceled"
+            return True, {session_path: updated, resume_path: None}
+
+        return await self._backend.transact([session_path, resume_path], _cancel)
+
+    async def mark_scheduled_missed(self, session_id: str) -> bool:
+        """Mark a `scheduled` session as `missed` when lines stayed full past the wait window (P2)."""
+        session_path = f"sessions/{session_id}"
+        resume_path = f"resumes/{session_id}"
+        now = self._clock()
+
+        def _miss(docs: Docs) -> tuple[bool, Docs]:
+            session = docs[session_path]
+            if session is None or session["expires_at"] <= now:
+                return False, {}
+            if session.get("status") != "scheduled":
+                return False, {}
+            updated = dict(session)
+            updated["status"] = "missed"
+            return True, {session_path: updated, resume_path: None}
+
+        return await self._backend.transact([session_path, resume_path], _miss)
 
     async def update_session(
         self,
@@ -279,6 +463,16 @@ class CallStore:
 
         return await self._backend.transact([CONFIG_PATH, visitor_path, day_path], _decide)
 
+    async def get_session_by_request_id(self, request_id: str) -> str | None:
+        """Look up an existing session_id for an idempotent retry (R3)."""
+        if not self._hash_key or not request_id:
+            return None
+        path = f"requests/{keyed_hash(self._hash_key, 'request', request_id)}"
+        rec = await self._backend.get(path)
+        if rec is None or rec["expires_at"] <= self._clock():
+            return None
+        return rec.get("session_id")
+
     async def get_status(self, session_id: str) -> str | None:
         session = await self._backend.get(f"sessions/{session_id}")
         if session is None or session["expires_at"] <= self._clock():
@@ -287,9 +481,19 @@ class CallStore:
 
     async def get_session_public(self, session_id: str) -> dict[str, Any] | None:
         """Return safe, browser-facing session state & report (no phone, CallSid, or blob path)."""
+        now = self._clock()
         session = await self._backend.get(f"sessions/{session_id}")
-        if session is None or session["expires_at"] <= self._clock():
+        if session is None or session["expires_at"] <= now:
             return None
+        status = session.get("status", "reserved")
+        scheduled_for = session.get("scheduled_for")
+        # P3: If a timer was lost (instance recycled/deployed), compute `expired` on read.
+        if (
+            status == "scheduled"
+            and isinstance(scheduled_for, datetime)
+            and now > scheduled_for + SCHEDULED_EXPIRY_GRACE
+        ):
+            status = "expired"
         return {
             "session_id": session_id,
             "candidate_name": session.get("candidate_name", ""),
@@ -297,7 +501,12 @@ class CallStore:
             "round": session.get("round", ""),
             "difficulty": session.get("difficulty", ""),
             "topics": session.get("topics", ""),
-            "status": session.get("status", "reserved"),
+            "session_type": session.get("session_type", "practice"),
+            "organizer_name": session.get("organizer_name", ""),
+            "scheduled_for": scheduled_for.isoformat()
+            if isinstance(scheduled_for, datetime)
+            else None,
+            "status": status,
             "report_status": session.get("report_status", "none"),
             "report": session.get("report"),
             "has_recording": bool(session.get("recording_blob"))
@@ -364,6 +573,8 @@ class CallStore:
             resume_text=resume_text,
             candidate_name=session.get("candidate_name", ""),
             max_call_seconds=int(session.get("max_call_seconds") or 300),
+            session_type=session.get("session_type", "practice"),
+            organizer_name=session.get("organizer_name", ""),
         )
 
     async def acquire_slot(self, key: str) -> bool:

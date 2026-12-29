@@ -226,7 +226,12 @@ def test_h10_session_report_and_status_no_store_and_no_private_fields(m3_client)
     st = client.get(f"/session-status/{session_id}")
     assert st.status_code == 200
     assert st.headers["cache-control"] == "no-store"
-    assert st.json() == {"status": "completed", "report_status": "ready", "has_recording": True}
+    assert st.json() == {
+        "status": "completed",
+        "report_status": "ready",
+        "has_recording": True,
+        "scheduled_for": None,
+    }
 
     rep = client.get(f"/sessions/{session_id}/report")
     assert rep.status_code == 200
@@ -447,7 +452,7 @@ def test_verify_resume_precheck_and_website_ui_elements(m3_client):
     # Website UI includes confirm modal, PDF spinner, feature strip, pre-check & J1 CSS rule
     page = client.get("/")
     assert page.status_code == 200
-    for marker in ("confirm-modal", "pdf-loader", "precheck-btn", "feature-strip"):
+    for marker in ("confirm-modal", "pdf-loader", "precheck-btn", "feature-strip", "analyzing-card"):
         assert marker in page.text
     css = client.get("/static/style.css")
     assert "[hidden] { display: none !important; }" in css.text
@@ -455,32 +460,60 @@ def test_verify_resume_precheck_and_website_ui_elements(m3_client):
 
 @pytest.mark.asyncio
 async def test_silence_nudge_fires_once_when_caller_stays_silent():
+    import json
     from app.voice.bridge import VoiceBridge
+    from app.voice.gemini_live import GeminiEvent
+
+    class _DummyWS:
+        def __init__(self) -> None:
+            self.bridge: VoiceBridge | None = None
+
+        async def send_text(self, data: str) -> None:
+            msg = json.loads(data)
+            if msg.get("event") == "mark" and self.bridge is not None:
+                self.bridge.timeline.record_mark_received(msg["mark"]["name"])
 
     class _DummyGemini:
         def __init__(self) -> None:
             self.sent_texts: list[str] = []
+            self.events: asyncio.Queue[GeminiEvent | None] = asyncio.Queue()
 
         async def send_text(self, text: str) -> None:
             self.sent_texts.append(text)
+            # L1/T8: Emit enough 24kHz PCM audio to produce a real chunk + mark + turn_complete.
+            await self.events.put(GeminiEvent(kind="audio", audio_pcm_24k=b"\x10\x00" * 4800))
+            await self.events.put(GeminiEvent(kind="turn_complete"))
 
+        async def receive_events(self):
+            while True:
+                ev = await self.events.get()
+                if ev is None:
+                    return
+                yield ev
+
+    ws = _DummyWS()
     bridge = VoiceBridge(
-        twilio_ws=None,  # type: ignore[arg-type]
+        twilio_ws=ws,  # type: ignore[arg-type]
         token_store=None,  # type: ignore[arg-type]
         gemini_factory=lambda _: None,  # type: ignore[arg-type]
-        silence_nudge_seconds=0.05,
+        silence_nudge_seconds=0.04,
     )
+    ws.bridge = bridge
     gemini = _DummyGemini()
     bridge._gemini = gemini  # type: ignore[assignment]
+    bridge.stream_sid = "MZ_test"
     bridge._ai_turn_idle.set()
 
-    bridge._arm_silence_nudge()
-    await asyncio.sleep(0.12)
-    assert len(gemini.sent_texts) == 1
-    assert "silent" in gemini.sent_texts[0].lower()
-
-    # Re-arming without caller speech must NOT send a second nudge
-    bridge._arm_silence_nudge()
-    await asyncio.sleep(0.08)
-    assert len(gemini.sent_texts) == 1
-    bridge._cancel_silence_nudge()
+    recv_task = asyncio.create_task(bridge._gemini_to_twilio())
+    try:
+        bridge._arm_silence_nudge()
+        # Wait across 3+ nudge intervals: AI speaks check-in via _gemini_to_twilio,
+        # but with no caller speech it must NOT repeat!
+        await asyncio.sleep(0.18)
+        assert len(gemini.sent_texts) == 1
+        assert "silent" in gemini.sent_texts[0].lower()
+    finally:
+        bridge._cancel_silence_nudge()
+        bridge._stop_event.set()
+        await gemini.events.put(None)
+        await recv_task

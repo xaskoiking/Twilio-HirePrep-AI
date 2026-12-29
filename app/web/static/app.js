@@ -23,6 +23,9 @@
   const missionBadge = document.getElementById("mission-badge");
   const missionTitle = document.getElementById("mission-title");
   const missionMessage = document.getElementById("mission-message");
+  const analyzingCard = document.getElementById("analyzing-card");
+  const analyzingTitle = document.getElementById("analyzing-title");
+  const analyzingSub = document.getElementById("analyzing-sub");
   const newSessionBtn = document.getElementById("new-session-btn");
   const stepperItems = Array.from(document.querySelectorAll("#call-stepper .step"));
 
@@ -430,6 +433,13 @@
     hmRole.textContent = session.role || "Role";
     hmRound.textContent = `${session.round || ""} · ${session.difficulty || ""}`;
     hmAuth.textContent = level;
+    // T6: Clear any previous screening recording when a practice report loads.
+    if (hmAudioWrap && hmAudio) {
+      hmAudioWrap.hidden = true;
+      hmAudio.pause();
+      hmAudio.removeAttribute("src");
+      hmAudio.load();
+    }
     if (Array.isArray(report.hiring_manager_notes) && report.hiring_manager_notes.length) {
       hmNotes.replaceChildren();
       report.hiring_manager_notes.forEach((note) => {
@@ -478,6 +488,7 @@
 
         if (rep === "ready") {
           setStepper(4);
+          analyzingCard.hidden = true;
           missionBadge.textContent = "Report Ready";
           missionTitle.textContent = "Your Interview Coaching Report";
           missionMessage.textContent = "Listen to your stereo recording above or click any moment below to replay that clip.";
@@ -493,6 +504,7 @@
           }
         } else if (rep === "failed") {
           setStepper(3);
+          analyzingCard.hidden = true;
           missionBadge.textContent = "Call Completed";
           missionTitle.textContent = "Call finished";
           missionMessage.textContent = data.has_recording
@@ -504,6 +516,7 @@
           if (!analyzingSince) analyzingSince = Date.now();
           if (Date.now() - analyzingSince > MAX_ANALYZING_MS) {
             setStepper(3);
+            analyzingCard.hidden = true;
             missionBadge.textContent = "Analysis Timed Out";
             missionTitle.textContent = "Report took too long to generate";
             missionMessage.textContent = "The server may have restarted while grading. Please try a new practice call.";
@@ -511,14 +524,18 @@
             shouldContinue = false;
           } else {
             setStepper(2);
+            analyzingCard.hidden = false;
+            analyzingTitle.textContent = "Building Your Coaching Report...";
+            analyzingSub.textContent = "Gemini is evaluating your stereo recording (~10–15 seconds).";
             missionBadge.textContent = "Gemini Evaluating";
             missionTitle.textContent = "Analyzing your interview...";
-            missionMessage.textContent = "Scoring technical depth, evidence, authenticity signal, and timestamped clips (~12 seconds).";
+            missionMessage.textContent = "Hold tight—your score, clips, and Hiring Manager notes will appear right here automatically.";
           }
         } else if (rep === "pending" && st === "completed") {
           if (!analyzingSince) analyzingSince = Date.now();
           if (Date.now() - analyzingSince > MAX_ANALYZING_MS) {
             setStepper(3);
+            analyzingCard.hidden = true;
             missionBadge.textContent = "Analysis Timed Out";
             missionTitle.textContent = "Report did not finish";
             missionMessage.textContent = "Please try starting a new practice call.";
@@ -526,27 +543,36 @@
             shouldContinue = false;
           } else {
             setStepper(2);
+            analyzingCard.hidden = false;
+            analyzingTitle.textContent = "Saving Your Stereo Recording...";
+            analyzingSub.textContent = "Preparing your audio tracks for Gemini evaluation.";
             missionBadge.textContent = "Saving Audio";
             missionTitle.textContent = "Wrapping up your recording...";
             missionMessage.textContent = "Preparing your stereo audio for Gemini evaluation.";
           }
         } else if (st === "reserved" || st === "dialing" || st === "ringing") {
           setStepper(0);
+          analyzingCard.hidden = true;
           missionTitle.textContent = "Ringing your phone...";
           missionMessage.textContent = "Answer your phone and press 1 to begin the AI interview.";
         } else if (st === "answered" || st === "interviewing") {
           setStepper(1);
+          analyzingCard.hidden = true;
           missionTitle.textContent = "Live interview in progress";
           missionMessage.textContent = "Speak naturally—interrupt anytime. Your report will appear right here when you hang up.";
         } else if (st === "completed") {
           if (!completedNoneSince) completedNoneSince = Date.now();
           if (Date.now() - completedNoneSince < COMPLETED_GRACE_MS) {
             setStepper(2);
+            analyzingCard.hidden = false;
+            analyzingTitle.textContent = "Finalizing Your Call...";
+            analyzingSub.textContent = "Checking for your stereo recording and starting Gemini evaluation...";
             missionBadge.textContent = "Finalizing";
             missionTitle.textContent = "Finalizing your call...";
             missionMessage.textContent = "Checking for your recording and coaching report...";
           } else {
             setStepper(3);
+            analyzingCard.hidden = true;
             missionBadge.textContent = "Call Completed";
             missionTitle.textContent = "Call finished";
             missionMessage.textContent = data.has_recording
@@ -556,6 +582,7 @@
             shouldContinue = false;
           }
         } else if (st === "busy" || st === "no_answer" || st === "failed" || st === "canceled") {
+          analyzingCard.hidden = true;
           missionBadge.textContent = "Call Ended";
           missionTitle.textContent = `Call did not connect (${st.replace("_", " ")})`;
           missionMessage.textContent = "Check your phone signal and try starting a new practice call.";
@@ -582,6 +609,7 @@
     audioEl.removeAttribute("src");
     audioEl.load();
     liveMission.hidden = true;
+    analyzingCard.hidden = true;
     setupCard.hidden = false;
     siteHero.hidden = false;
     reportRoot.hidden = true;
@@ -672,6 +700,7 @@
       setupCard.hidden = true;
       siteHero.hidden = true;
       liveMission.hidden = false;
+      analyzingCard.hidden = true;
       reportRoot.hidden = true;
       audioDeck.hidden = true;
       audioDeletedNote.hidden = true;
@@ -689,4 +718,579 @@
       button.disabled = false;
     }
   });
+
+  // =========================================================================
+  // Hiring Manager Multi-Associate Scheduler & Live Pipeline (P1-P6, R27-28)
+  // =========================================================================
+  const HR_STORAGE_KEY = "hireprep_hr_pipeline_v1";
+  const MAX_HR_ASSOCIATES = 5;
+  const RESERVED_STUCK_MS = 120000;
+  const HR_TERMINAL = new Set([
+    "canceled",
+    "missed",
+    "expired",
+    "failed",
+    "busy",
+    "no_answer",
+  ]);
+
+  const hrForm = document.getElementById("hr-form");
+  const hrAccessCode = document.getElementById("hr-access-code");
+  const hrOrganizer = document.getElementById("hr-organizer");
+  const hrRoleInput = document.getElementById("hr-role-input");
+  const hrRoundSelect = document.getElementById("hr-round-select");
+  const hrStyleSelect = document.getElementById("hr-style-select");
+  const hrDurationSelect = document.getElementById("hr-duration-select");
+  const hrTopicsInput = document.getElementById("hr-topics-input");
+  const hrAssocCount = document.getElementById("hr-assoc-count");
+  const hrAddAssocBtn = document.getElementById("hr-add-associate-btn");
+  const hrAssocList = document.getElementById("hr-associates-list");
+  const hrSubmitBtn = document.getElementById("hr-submit-btn");
+  const hrFormMessage = document.getElementById("hr-form-message");
+  const hrPipelineList = document.getElementById("hr-pipeline-list");
+  const hrPipelineEmpty = document.getElementById("hr-pipeline-empty");
+  const hrClearFinishedBtn = document.getElementById("hr-clear-finished-btn");
+  const hmAudioWrap = document.getElementById("hm-audio-wrap");
+  const hmAudio = document.getElementById("hm-audio");
+
+  let hrRows = [];
+  let hrPipeline = [];
+  let hrPollTimer = null;
+
+  function loadHrPipeline() {
+    try {
+      const raw = sessionStorage.getItem(HR_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveHrPipeline() {
+    try {
+      // P6: Store only session_id, display name, role, and status (NEVER phone numbers!).
+      const safe = hrPipeline.map((p) => ({
+        session_id: p.session_id,
+        name: p.name,
+        role: p.role,
+        status: p.status,
+        report_status: p.report_status,
+        has_recording: p.has_recording,
+        scheduled_for: p.scheduled_for,
+        reserved_since: p.reserved_since || null,
+        stuck_reserved: Boolean(p.stuck_reserved),
+        completed_none_since: p.completed_none_since || null,
+        completed_no_summary: Boolean(p.completed_no_summary),
+        analyzing_since: p.analyzing_since || null,
+        analyzing_timed_out: Boolean(p.analyzing_timed_out),
+      }));
+      sessionStorage.setItem(HR_STORAGE_KEY, JSON.stringify(safe));
+    } catch {
+      // sessionStorage may be disabled in private mode
+    }
+  }
+
+  function createAssocRow() {
+    if (hrRows.length >= MAX_HR_ASSOCIATES) return;
+    const row = {
+      id: crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+      scheduledSessionId: null,
+      el: null,
+    };
+    const card = document.createElement("div");
+    card.className = "assoc-card";
+
+    const head = document.createElement("div");
+    head.className = "assoc-card-head";
+    const title = document.createElement("span");
+    title.className = "assoc-title";
+    head.appendChild(title);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "mini-btn";
+    removeBtn.textContent = "Remove";
+    removeBtn.addEventListener("click", () => {
+      if (hrRows.length <= 1) return;
+      hrRows = hrRows.filter((r) => r.id !== row.id);
+      card.remove();
+      refreshAssocHeaders();
+    });
+    head.appendChild(removeBtn);
+    card.appendChild(head);
+
+    const pair1 = document.createElement("div");
+    pair1.className = "pair";
+
+    const fField = document.createElement("div");
+    fField.className = "field";
+    const fLabel = document.createElement("label");
+    fLabel.htmlFor = `assoc-${row.id}-first`;
+    fLabel.textContent = "First name";
+    const fInput = document.createElement("input");
+    fInput.id = fLabel.htmlFor;
+    fInput.name = "first_name";
+    fInput.maxLength = 30;
+    fInput.required = true;
+    fInput.placeholder = "Jordan";
+    fField.append(fLabel, fInput);
+
+    const lField = document.createElement("div");
+    lField.className = "field";
+    const lLabel = document.createElement("label");
+    lLabel.htmlFor = `assoc-${row.id}-last`;
+    lLabel.textContent = "Last name (optional)";
+    const lInput = document.createElement("input");
+    lInput.id = lLabel.htmlFor;
+    lInput.name = "last_name";
+    lInput.maxLength = 30;
+    lInput.placeholder = "Vance";
+    lField.append(lLabel, lInput);
+    pair1.append(fField, lField);
+    card.appendChild(pair1);
+
+    const pair2 = document.createElement("div");
+    pair2.className = "pair";
+
+    const pField = document.createElement("div");
+    pField.className = "field";
+    const pLabel = document.createElement("label");
+    pLabel.htmlFor = `assoc-${row.id}-phone`;
+    pLabel.textContent = "Phone (+1 US)";
+    const pInput = document.createElement("input");
+    pInput.id = pLabel.htmlFor;
+    pInput.type = "tel";
+    pInput.name = "phone";
+    pInput.maxLength = 32;
+    pInput.required = true;
+    pInput.placeholder = "+1 404 555 0123";
+    pField.append(pLabel, pInput);
+
+    const dField = document.createElement("div");
+    dField.className = "field";
+    const dLabel = document.createElement("label");
+    dLabel.htmlFor = `assoc-${row.id}-delay`;
+    dLabel.textContent = "Schedule";
+    const dSelect = document.createElement("select");
+    dSelect.id = dLabel.htmlFor;
+    dSelect.name = "delay_seconds";
+    [
+      ["0", "Call Now (queued)"],
+      ["60", "In 1 minute"],
+      ["120", "In 2 minutes"],
+      ["300", "In 5 minutes"],
+      ["900", "In 15 minutes"],
+    ].forEach(([val, lbl]) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = lbl;
+      dSelect.appendChild(opt);
+    });
+    dField.append(dLabel, dSelect);
+    pair2.append(pField, dField);
+    card.appendChild(pair2);
+
+    const rField = document.createElement("div");
+    rField.className = "field";
+    const rLabel = document.createElement("label");
+    rLabel.htmlFor = `assoc-${row.id}-resume`;
+    rLabel.textContent = "Resume / background notes (optional)";
+    const rArea = document.createElement("textarea");
+    rArea.id = rLabel.htmlFor;
+    rArea.name = "resume_text";
+    rArea.rows = 3;
+    rArea.maxLength = MAX_RESUME_CHARS;
+    rArea.placeholder = "Paste candidate highlights for resume-anchored screening...";
+    rField.append(rLabel, rArea);
+    card.appendChild(rField);
+
+    const msgEl = document.createElement("p");
+    msgEl.className = "assoc-error";
+    msgEl.hidden = true;
+    card.appendChild(msgEl);
+
+    // Reset request_id if user edits the phone/name after an earlier scheduled call
+    [fInput, lInput, pInput, dSelect].forEach((inp) => {
+      inp.addEventListener("input", () => {
+        if (row.scheduledSessionId) {
+          row.scheduledSessionId = null;
+          row.requestId = crypto.randomUUID();
+        }
+      });
+    });
+
+    row.el = card;
+    row.inputs = { fInput, lInput, pInput, dSelect, rArea, msgEl, title, removeBtn };
+    hrRows.push(row);
+    hrAssocList.appendChild(card);
+    refreshAssocHeaders();
+  }
+
+  function refreshAssocHeaders() {
+    hrAssocCount.textContent = String(hrRows.length);
+    hrAddAssocBtn.disabled = hrRows.length >= MAX_HR_ASSOCIATES;
+    hrRows.forEach((r, idx) => {
+      r.inputs.title.textContent = `Associate #${idx + 1}`;
+      r.inputs.removeBtn.hidden = hrRows.length <= 1;
+    });
+  }
+
+  if (hrAddAssocBtn) {
+    hrAddAssocBtn.addEventListener("click", createAssocRow);
+    createAssocRow();
+  }
+
+  function setAssocRowLocked(row, locked) {
+    row.locked = locked;
+    const { fInput, lInput, pInput, dSelect, rArea, removeBtn } = row.inputs;
+    fInput.disabled = locked;
+    lInput.disabled = locked;
+    pInput.disabled = locked;
+    dSelect.disabled = locked;
+    rArea.disabled = locked;
+    removeBtn.disabled = locked;
+  }
+
+  function hrStatusDisplay(item) {
+    if (item.stuck_reserved) return { text: "We couldn't confirm this call", cls: "err" };
+    if (item.completed_no_summary) return { text: "Call ended, no summary", cls: "warn" };
+    if (item.analyzing_timed_out) return { text: "Summary timed out", cls: "err" };
+    if (item.report_status === "ready") return { text: "Summary Ready", cls: "done" };
+    if (item.report_status === "analyzing") return { text: "Analyzing Audio", cls: "warn" };
+    if (item.report_status === "failed") return { text: "Call Ended (No Summary)", cls: "warn" };
+    const st = item.status || "scheduled";
+    if (st === "scheduled") {
+      if (item.scheduled_for) {
+        const ms = Date.parse(item.scheduled_for) - Date.now();
+        if (ms > 1000) return { text: `Scheduled (${fmtTime(ms / 1000)})`, cls: "" };
+        return { text: "Waiting for a line...", cls: "warn" };
+      }
+      return { text: "Scheduled", cls: "" };
+    }
+    if (st === "reserved") return { text: "Starting Call...", cls: "warn" };
+    if (st === "dialing" || st === "ringing") return { text: "Ringing...", cls: "warn" };
+    if (st === "answered" || st === "interviewing") return { text: "Live Screening", cls: "done" };
+    if (st === "completed") return { text: "Finalizing...", cls: "warn" };
+    if (st === "canceled") return { text: "Canceled", cls: "err" };
+    if (st === "missed") return { text: "Missed (Lines Busy)", cls: "err" };
+    if (st === "expired") return { text: "Expired", cls: "err" };
+    return { text: st.replace("_", " "), cls: "err" };
+  }
+
+  function isHrTerminal(item) {
+    if (item.stuck_reserved || item.completed_no_summary || item.analyzing_timed_out) return true;
+    if (item.report_status === "ready" || item.report_status === "failed") return true;
+    return HR_TERMINAL.has(item.status);
+  }
+
+  async function viewHrSummary(sessionId) {
+    try {
+      const resp = await fetch(`/sessions/${sessionId}/report`);
+      if (!resp.ok) return;
+      const session = await resp.json();
+      const report = session.report || {};
+      const auth = report.authenticity_signal || {};
+
+      // P5: Never show overall score/verdict as a hiring recommendation on screening summaries!
+      hmBadge.textContent = "Screening Summary · Human Review Required";
+      hmCandidate.textContent = session.candidate_name || "Associate";
+      hmRole.textContent = session.role || "Role";
+      hmRound.textContent = `${ROUND_LABELS[session.round] || session.round} · ${STYLE_LABELS[session.difficulty] || session.difficulty}`;
+      hmAuth.textContent = auth.level || "N/A";
+
+      if (session.has_recording) {
+        hmAudioWrap.hidden = false;
+        hmAudio.src = `/sessions/${sessionId}/audio`;
+      } else {
+        hmAudioWrap.hidden = true;
+        hmAudio.removeAttribute("src");
+      }
+
+      hmNotes.replaceChildren();
+      const notes = Array.isArray(report.hiring_manager_notes) ? report.hiring_manager_notes : [];
+      if (notes.length) {
+        notes.forEach((n) => {
+          const li = document.createElement("li");
+          li.textContent = n;
+          hmNotes.appendChild(li);
+        });
+      } else {
+        const li = document.createElement("li");
+        li.textContent = "No notes generated for this call. Review the recording directly.";
+        hmNotes.appendChild(li);
+      }
+      document.getElementById("hr-summary-card").scrollIntoView({ behavior: "smooth" });
+    } catch {
+      // Ignore transient fetch errors
+    }
+  }
+
+  function renderHrPipeline() {
+    hrPipelineList.replaceChildren();
+    if (!hrPipeline.length) {
+      hrPipelineList.appendChild(hrPipelineEmpty);
+      hrPipelineEmpty.hidden = false;
+      hrClearFinishedBtn.hidden = true;
+      return;
+    }
+    hrPipelineEmpty.hidden = true;
+    hrClearFinishedBtn.hidden = !hrPipeline.some(isHrTerminal);
+
+    hrPipeline.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "pipe-row";
+
+      const info = document.createElement("div");
+      const nameEl = document.createElement("p");
+      nameEl.className = "pipe-name";
+      nameEl.textContent = item.name || "Associate";
+      const metaEl = document.createElement("p");
+      metaEl.className = "pipe-meta";
+      metaEl.textContent = item.role || "";
+      info.append(nameEl, metaEl);
+      if (item.cancel_error) {
+        const errEl = document.createElement("p");
+        errEl.className = "assoc-error";
+        errEl.textContent = item.cancel_error;
+        info.appendChild(errEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "pipe-actions";
+
+      const badge = document.createElement("span");
+      const disp = hrStatusDisplay(item);
+      badge.className = `pipe-badge ${disp.cls}`.trim();
+      badge.textContent = disp.text;
+      actions.appendChild(badge);
+
+      if (item.status === "scheduled" && !item.stuck_reserved) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "danger-btn";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", async () => {
+          item.cancel_error = "";
+          const code = (hrAccessCode && hrAccessCode.value.trim()) || "";
+          if (!code) {
+            item.cancel_error = "Enter the Recruiter access code on the left to cancel.";
+            renderHrPipeline();
+            return;
+          }
+          cancelBtn.disabled = true;
+          try {
+            const resp = await fetch(`/hr/cancel-scheduled/${item.session_id}`, {
+              method: "POST",
+              headers: { "X-HR-Access-Code": code },
+            });
+            if (resp.ok) {
+              item.status = "canceled";
+              item.cancel_error = "";
+            } else {
+              const err = await resp.json().catch(() => ({}));
+              item.cancel_error = err.detail || "Already dialing.";
+            }
+          } catch {
+            item.cancel_error = "Couldn't cancel. This call may still go out.";
+          } finally {
+            saveHrPipeline();
+            renderHrPipeline();
+          }
+        });
+        actions.appendChild(cancelBtn);
+      }
+
+      if (item.report_status === "ready") {
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "clip-btn";
+        viewBtn.textContent = "View Summary";
+        viewBtn.addEventListener("click", () => viewHrSummary(item.session_id));
+        actions.appendChild(viewBtn);
+      }
+
+      row.append(info, actions);
+      hrPipelineList.appendChild(row);
+    });
+  }
+
+  async function pollHrPipeline() {
+    const active = hrPipeline.filter((p) => !isHrTerminal(p));
+    if (!active.length) {
+      hrPollTimer = null;
+      return;
+    }
+    for (const item of active) {
+      try {
+        const resp = await fetch(`/session-status/${item.session_id}`);
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        item.status = data.status;
+        item.report_status = data.report_status || "none";
+        item.has_recording = Boolean(data.has_recording);
+        if (data.scheduled_for) item.scheduled_for = data.scheduled_for;
+
+        if (item.status === "reserved") {
+          if (!item.reserved_since) item.reserved_since = Date.now();
+          if (Date.now() - item.reserved_since > RESERVED_STUCK_MS) {
+            item.stuck_reserved = true;
+          }
+        } else {
+          item.reserved_since = null;
+        }
+
+        // T1: Apply the same 20s grace for completed+none and 3m cap for pending/analyzing.
+        if (item.status === "completed" && item.report_status === "none") {
+          if (!item.completed_none_since) item.completed_none_since = Date.now();
+          if (Date.now() - item.completed_none_since >= COMPLETED_GRACE_MS) {
+            item.completed_no_summary = true;
+          }
+        } else {
+          item.completed_none_since = null;
+        }
+
+        if (
+          item.report_status === "analyzing" ||
+          (item.report_status === "pending" && item.status === "completed")
+        ) {
+          if (!item.analyzing_since) item.analyzing_since = Date.now();
+          if (Date.now() - item.analyzing_since > MAX_ANALYZING_MS) {
+            item.analyzing_timed_out = true;
+          }
+        } else {
+          item.analyzing_since = null;
+        }
+      } catch {
+        // Ignore transient errors
+      }
+    }
+    saveHrPipeline();
+    renderHrPipeline();
+    if (hrPipeline.some((p) => !isHrTerminal(p))) {
+      hrPollTimer = setTimeout(pollHrPipeline, POLL_MS);
+    } else {
+      hrPollTimer = null;
+    }
+  }
+
+  function ensureHrPolling() {
+    if (!hrPollTimer && hrPipeline.some((p) => !isHrTerminal(p))) {
+      hrPollTimer = setTimeout(pollHrPipeline, 1000);
+    }
+  }
+
+  if (hrClearFinishedBtn) {
+    hrClearFinishedBtn.addEventListener("click", () => {
+      hrPipeline = hrPipeline.filter((p) => !isHrTerminal(p));
+      saveHrPipeline();
+      renderHrPipeline();
+    });
+  }
+
+  if (hrForm) {
+    hrForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hrSubmitBtn.disabled = true;
+      hrFormMessage.hidden = true;
+
+      let scheduledCount = 0;
+      let errorCount = 0;
+
+      // Send associates one at a time, each with their own persistent request_id (R28).
+      for (const row of hrRows) {
+        const { fInput, lInput, pInput, dSelect, rArea, msgEl } = row.inputs;
+        msgEl.hidden = true;
+        if (row.scheduledSessionId) continue;
+
+        const payload = {
+          request_id: row.requestId,
+          access_code: hrAccessCode.value.trim(),
+          organizer_name: hrOrganizer.value.trim(),
+          first_name: fInput.value.trim(),
+          last_name: lInput.value.trim(),
+          role: hrRoleInput.value.trim(),
+          round: hrRoundSelect.value,
+          difficulty: hrStyleSelect.value,
+          duration_seconds: Number(hrDurationSelect.value || 300),
+          topics: hrTopicsInput.value.trim(),
+          resume_text: rArea.value.trim(),
+          phone: pInput.value.trim(),
+          delay_seconds: Number(dSelect.value || 0),
+          consent: true,
+        };
+
+        try {
+          const resp = await fetch("/hr/schedule-call", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await resp.json().catch(() => ({}));
+          setAssocRowLocked(row, false);
+          if (!resp.ok) {
+            errorCount += 1;
+            msgEl.className = "assoc-error";
+            msgEl.textContent = data.detail || "Could not schedule this associate.";
+            msgEl.hidden = false;
+            continue;
+          }
+
+          scheduledCount += 1;
+          row.scheduledSessionId = data.session_id;
+          msgEl.className = "assoc-ok";
+          msgEl.textContent = "Scheduled! Watch live progress in the Screening Pipeline.";
+          msgEl.hidden = false;
+
+          const fullName = `${payload.first_name} ${payload.last_name}`.trim();
+          if (!hrPipeline.some((p) => p.session_id === data.session_id)) {
+            hrPipeline.unshift({
+              session_id: data.session_id,
+              name: fullName,
+              role: payload.role,
+              status: "scheduled",
+              report_status: "none",
+              has_recording: false,
+              scheduled_for: new Date(Date.now() + payload.delay_seconds * 1000).toISOString(),
+              reserved_since: null,
+              stuck_reserved: false,
+              completed_none_since: null,
+              completed_no_summary: false,
+              analyzing_since: null,
+              analyzing_timed_out: false,
+            });
+          }
+        } catch {
+          errorCount += 1;
+          // T3: Lock row after network error so the user cannot edit the phone while reusing request_id.
+          setAssocRowLocked(row, true);
+          msgEl.className = "assoc-error";
+          msgEl.textContent = "Network error. Fields locked—click Schedule again to safely retry this associate.";
+          msgEl.hidden = false;
+        }
+      }
+
+      saveHrPipeline();
+      renderHrPipeline();
+      ensureHrPolling();
+
+      hrFormMessage.hidden = false;
+      hrFormMessage.classList.toggle("error", errorCount > 0 && scheduledCount === 0);
+      if (scheduledCount === 0 && errorCount === 0) {
+        hrFormMessage.textContent = "Everyone listed is already scheduled. Add or edit an associate.";
+      } else if (errorCount > 0) {
+        hrFormMessage.textContent = `Scheduled ${scheduledCount} associate(s); ${errorCount} had an error (fix and retry).`;
+      } else {
+        hrFormMessage.textContent = `Scheduled ${scheduledCount} associate(s) successfully! Keep this tab open to monitor.`;
+      }
+      hrSubmitBtn.disabled = false;
+    });
+
+    // Restore any in-flight scheduled sessions on refresh (P6: sessionStorage, zero phone numbers)
+    hrPipeline = loadHrPipeline();
+    renderHrPipeline();
+    ensureHrPolling();
+  }
 })();

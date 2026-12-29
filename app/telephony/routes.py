@@ -61,8 +61,15 @@ def _say_and_hang_up(text: str) -> Response:
     return _twiml_response(vr)
 
 
-def _disclosure(settings: Settings, session_id: str | None = None) -> Response:
-    """AI and recording disclosure, then Press 1 before any audio is streamed."""
+def _disclosure(
+    settings: Settings,
+    session_id: str | None = None,
+    *,
+    session_type: str = "practice",
+    organizer_name: str = "",
+    role: str = "",
+) -> Response:
+    """AI and recording disclosure, then Press 1 before any audio is streamed (P4)."""
     query = f"?session_id={session_id}" if session_id else ""
     vr = VoiceResponse()
     gather = Gather(
@@ -71,12 +78,23 @@ def _disclosure(settings: Settings, session_id: str | None = None) -> Response:
         method="POST",
         timeout=10,
     )
-    gather.say(
-        "Hello, this is Twilio HirePrep AI, an automated interview practice coach. "
-        "This call uses AI and is recorded for your practice report. "
-        "Press 1 to begin your practice session.",
-        voice=VOICE,
-    )
+    if session_type == "screening":
+        org = organizer_name or "the hiring team"
+        # R1: Never read role aloud; explicitly state the caller-provided name is unverified.
+        gather.say(
+            "Hello. This is an automated AI screening call from Twilio HirePrep AI. "
+            f"The person who requested it gave the name {org}. "
+            "This call is recorded, and the recording and a summary will be shared with them. "
+            "Press 1 to agree and begin, or hang up now.",
+            voice=VOICE,
+        )
+    else:
+        gather.say(
+            "Hello, this is Twilio HirePrep AI, an automated interview practice coach. "
+            "This call uses AI and is recorded for your practice report. "
+            "Press 1 to begin your practice session.",
+            voice=VOICE,
+        )
     vr.append(gather)
     vr.say("We did not receive a confirmation. Goodbye.", voice=VOICE)
     vr.hangup()
@@ -112,6 +130,26 @@ async def outbound_answer(
         log_event("outbound_session_mismatch", severity="WARNING", call_id=call_sid)
         return _say_and_hang_up("Sorry, this practice session is no longer available. Goodbye.")
     log_event("outbound_call_answered", call_id=call_sid)
+    # R6: Never fall back to practice disclosure if session read fails.
+    try:
+        session = await store.get_session_public(session_id)
+    except Exception as exc:
+        log_event(
+            "outbound_session_read_failed",
+            severity="WARNING",
+            call_id=call_sid,
+            error_type=type(exc).__name__,
+        )
+        return _say_and_hang_up("Sorry, this session is no longer available. Goodbye.")
+    if session is None:
+        return _say_and_hang_up("Sorry, this session is no longer available. Goodbye.")
+    if session.get("session_type") == "screening":
+        return _disclosure(
+            settings,
+            session_id,
+            session_type="screening",
+            organizer_name=str(session.get("organizer_name") or ""),
+        )
     return _disclosure(settings, session_id)
 
 
@@ -156,8 +194,18 @@ async def gather_confirm(
     stream.parameter(name="call_sid", value=call_sid)
     connect.append(stream)
     vr.append(connect)
-    # S2: Play a polite closing line whenever the stream closes (including on error).
-    vr.say("Thanks for practicing. Goodbye.", voice=VOICE)
+    # S2, P4 & R6: Never fail a confirmed call if closing-line lookup hiccups.
+    closing = "Thank you for your time. Goodbye."
+    if session_id:
+        try:
+            session = await store.get_session_public(session_id)
+            if session and session.get("session_type") == "practice":
+                closing = "Thanks for practicing. Goodbye."
+        except Exception:
+            pass
+    else:
+        closing = "Thanks for practicing. Goodbye."
+    vr.say(closing, voice=VOICE)
     vr.hangup()
     return _twiml_response(vr)
 

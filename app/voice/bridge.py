@@ -13,7 +13,7 @@ import base64
 import json
 from typing import Any, Awaitable, Callable, Protocol
 
-from app.interview.prompts import COLD_SCRIPT, CallScript
+from app.interview.prompts import COLD_SCRIPT, NEUTRAL_FALLBACK_SCRIPT, CallScript
 from app.logging_utils import log_event
 from app.storage.store import StreamGrant
 from app.voice.audio import AiAudioConverter, CallerAudioConverter, is_speech_mulaw
@@ -51,7 +51,7 @@ class VoiceBridge:
         gemini_connect_timeout_seconds: float = 10.0,
         wrap_up_wait_turn_seconds: float = 10.0,
         script_timeout_seconds: float = 3.0,
-        silence_nudge_seconds: float = 10.0,
+        silence_nudge_seconds: float = 8.0,
         recorder: StereoCallRecorder | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
@@ -143,7 +143,9 @@ class VoiceBridge:
                     self._load_script(self.grant), timeout=self._script_timeout_seconds
                 )
             except Exception as exc:
-                # A generic interview is better than a dropped call.
+                # R7: For session calls, use neutral fallback (never coach a screening call).
+                if self.grant.session_id:
+                    self._script = NEUTRAL_FALLBACK_SCRIPT
                 log_event(
                     "script_load_failed",
                     severity="ERROR",
@@ -220,7 +222,8 @@ class VoiceBridge:
                             self.recorder.add_caller_mulaw(ts_ms, mulaw_bytes)
                         except Exception:
                             pass
-                    # M1, M2 & J5: Require 3 consecutive speech frames (60 ms) so line noise never cancels nudge
+                    # M1, M2, J5 & K2: Require 3 consecutive speech frames (60 ms) to reset silence timer,
+                    # and re-arm the timer once the caller goes quiet again so brief line noise never kills check-ins.
                     has_speech = is_speech_mulaw(mulaw_bytes)
                     if has_speech:
                         self._nudge_speech_streak += 1
@@ -230,6 +233,12 @@ class VoiceBridge:
                             self._cancel_silence_nudge()
                     else:
                         self._nudge_speech_streak = 0
+                        if (
+                            self._ai_turn_idle.is_set()
+                            and self._nudge_task is None
+                            and not self._nudged_this_turn
+                        ):
+                            self._arm_silence_nudge()
                     self.timeline.record_caller_audio(ts_ms, has_speech=has_speech)
                     pcm_16k = self._caller_conv.convert(mulaw_bytes)
                     if pcm_16k:
@@ -339,7 +348,7 @@ class VoiceBridge:
             self._nudged_this_turn = True
             log_event("silence_nudge_sent", call_id=self.call_sid)
             await self._gemini.send_text(
-                "The candidate has been silent for about 10 seconds. Gently check in "
+                "The candidate has been silent for about 8 seconds. Gently check in "
                 "or offer to rephrase your last question in one short, natural sentence."
             )
         except asyncio.CancelledError:

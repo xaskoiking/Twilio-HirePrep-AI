@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, StringConstraints, ValidationError
+from pydantic import BaseModel, StringConstraints, ValidationError, field_validator
 
 from app.config import Settings, get_settings
 from app.interview.evaluator import verify_resume_claims
@@ -20,6 +20,7 @@ from app.storage.store import CallStore, ReserveOutcome, SessionDetails, get_sto
 from app.telephony.dialer import Dialer, DialRejected, get_dialer
 from app.telephony.phone import normalize_destination
 from app.telephony.routes import SESSION_ID_PATTERN
+from app.telephony.scheduler import CallScheduler, get_scheduler
 from app.voice.recorder import delete_recording, download_recording_range, get_recording_size
 
 router = APIRouter()
@@ -349,6 +350,7 @@ async def session_status(
             "status": session["status"],
             "report_status": session["report_status"],
             "has_recording": session["has_recording"],
+            "scheduled_for": session["scheduled_for"],
         },
         headers=NO_STORE_HEADERS,
     )
@@ -475,3 +477,177 @@ async def delete_session_audio(
             )
     await store.finalize_recording_delete(session_id)
     return JSONResponse({"deleted": True}, headers=NO_STORE_HEADERS)
+
+
+SAFE_ORGANIZER_PATTERN = r"^[A-Za-z0-9 ,&'()-]+$"
+
+
+class ScheduleCallRequest(BaseModel):
+    request_id: UUID
+    access_code: Annotated[str, _text(64, 1)]
+    organizer_name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=2,
+            max_length=50,
+            pattern=SAFE_ORGANIZER_PATTERN,
+        ),
+    ]
+    first_name: Annotated[str, _text(30, 1)]
+    last_name: Annotated[str, _text(30)] = ""
+    role: Annotated[str, _text(100, 1)]
+    round: Literal["recruiter", "technical", "bar_raiser"]
+    difficulty: Literal["soft", "hard", "tough"]
+    duration_seconds: Literal[90, 300] = 300
+    topics: Annotated[str, _text(300)] = ""
+    resume_text: Annotated[str, _text(MAX_RESUME_CHARS)] = ""
+    phone: Annotated[str, _text(32, 1)]
+    delay_seconds: Literal[0, 60, 120, 300, 900] = 0
+    consent: Literal[True]
+
+    @field_validator("organizer_name")
+    @classmethod
+    def _reject_phone_digits_in_organizer(cls, v: str) -> str:
+        # R1 & S1: Prevent phone numbers or multi-sentence scam messages in organizer_name.
+        if sum(c.isdigit() for c in v) > 3:
+            raise ValueError("too many digits")
+        if len(v.split()) > 5:
+            raise ValueError("too many words")
+        return v
+
+
+HR_FIELD_MESSAGES = {
+    **FIELD_MESSAGES,
+    "access_code": "Enter the Hiring Manager access code.",
+    "organizer_name": "Enter a company or recruiter name (2-50 letters, numbers, or basic punctuation).",
+    "first_name": "Enter the associate's first name (up to 30 characters).",
+    "last_name": "Keep last name to 30 characters.",
+    "delay_seconds": "Choose a valid schedule delay (Now, 1, 2, 5, or 15 minutes).",
+}
+
+
+@router.post("/hr/schedule-call")
+async def hr_schedule_call(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    store: CallStore = Depends(get_store),
+    dialer: Dialer = Depends(get_dialer),
+    scheduler: CallScheduler = Depends(get_scheduler),
+) -> JSONResponse:
+    """Schedule a Hiring Manager screening call (0-15 min delay) through the atomic queue (P1-P6)."""
+    if not settings.enable_outbound:
+        raise HTTPException(status_code=403, detail=REFUSALS[ReserveOutcome.DISABLED][1])
+
+    raw = await _read_limited_body(request)
+    try:
+        body = ScheduleCallRequest.model_validate(json.loads(raw))
+    except ValidationError as exc:
+        field = str(exc.errors()[0]["loc"][0]) if exc.errors()[0]["loc"] else ""
+        detail = HR_FIELD_MESSAGES.get(field, "Check the associate details and try again.")
+        raise HTTPException(status_code=422, detail=detail) from None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid request.") from None
+
+    phone = normalize_destination(body.phone, settings.allowed_regions)
+    if phone is None or phone == settings.twilio_phone_number:
+        regions = ", ".join(settings.allowed_regions)
+        raise HTTPException(
+            status_code=422,
+            detail=f"Enter a full number starting with +. Countries we can call: {regions}.",
+        )
+
+    # Verify Hiring Manager access code with brute-force lockout (P6).
+    auth_outcome = await store.verify_hr_access_code(
+        visitor=_visitor(request), access_code=body.access_code
+    )
+    if auth_outcome in REFUSALS:
+        code, detail = REFUSALS[auth_outcome]
+        if auth_outcome is ReserveOutcome.DISABLED:
+            detail = "Hiring Manager access code is not configured yet."
+        raise HTTPException(status_code=code, detail=detail)
+
+    # P6 & R3: Synchronously reserve scheduler capacity; if full, still return an existing duplicate request_id.
+    if not scheduler.try_reserve_capacity():
+        existing_sid = await store.get_session_by_request_id(str(body.request_id))
+        if existing_sid:
+            return JSONResponse({"session_id": existing_sid}, headers=NO_STORE_HEADERS)
+        raise HTTPException(
+            status_code=503,
+            detail="The call scheduler is full (max 5 pending calls). Try again shortly.",
+        )
+
+    full_name = f"{body.first_name} {body.last_name}".strip()
+    try:
+        reservation = await store.schedule_call(
+            phone_e164=phone,
+            request_id=str(body.request_id),
+            delay_seconds=body.delay_seconds,
+            details=SessionDetails(
+                candidate_name=full_name,
+                role=body.role,
+                round=body.round,
+                difficulty=body.difficulty,
+                max_call_seconds=body.duration_seconds,
+                topics=body.topics,
+                resume_text=body.resume_text,
+                session_type="screening",
+                organizer_name=body.organizer_name,
+            ),
+        )
+    except Exception:
+        scheduler.release_capacity()
+        raise
+
+    log_event("hr_schedule_reservation", outcome=reservation.outcome.value)
+    if reservation.outcome in REFUSALS:
+        scheduler.release_capacity()
+        code, detail = REFUSALS[reservation.outcome]
+        raise HTTPException(status_code=code, detail=detail)
+
+    session_id = reservation.session_id
+    assert session_id is not None
+    if reservation.outcome is ReserveOutcome.DUPLICATE:
+        scheduler.release_capacity()
+        return JSONResponse({"session_id": session_id}, headers=NO_STORE_HEADERS)
+
+    scheduler.enqueue(
+        session_id=session_id,
+        phone_e164=phone,
+        delay_seconds=float(body.delay_seconds),
+        store=store,
+        dialer=dialer,
+        capacity_already_reserved=True,
+    )
+    return JSONResponse({"session_id": session_id}, headers=NO_STORE_HEADERS)
+
+
+@router.post("/hr/cancel-scheduled/{session_id}")
+async def hr_cancel_scheduled(
+    session_id: str,
+    request: Request,
+    store: CallStore = Depends(get_store),
+    scheduler: CallScheduler = Depends(get_scheduler),
+) -> JSONResponse:
+    """Atomically cancel a pending scheduled screening call (requires HR access code, P1, P6)."""
+    if not SESSION_ID_PATTERN.fullmatch(session_id):
+        raise HTTPException(status_code=404, detail="Session not found.")
+    access_code = request.headers.get("x-hr-access-code", "").strip()
+    if not access_code:
+        raise HTTPException(status_code=403, detail="Enter the Hiring Manager access code.")
+    auth_outcome = await store.verify_hr_access_code(
+        visitor=_visitor(request), access_code=access_code
+    )
+    if auth_outcome in REFUSALS:
+        code, detail = REFUSALS[auth_outcome]
+        if auth_outcome is ReserveOutcome.DISABLED:
+            detail = "Hiring Manager access code is not configured yet."
+        raise HTTPException(status_code=code, detail=detail)
+    canceled = await store.cancel_scheduled(session_id)
+    if not canceled:
+        raise HTTPException(
+            status_code=409,
+            detail="This call is already dialing or finished and cannot be canceled.",
+        )
+    scheduler.cancel_task(session_id)
+    return JSONResponse({"canceled": True}, headers=NO_STORE_HEADERS)

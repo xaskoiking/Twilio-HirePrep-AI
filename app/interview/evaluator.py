@@ -459,7 +459,7 @@ async def verify_resume_claims(
             if isinstance(c, str) and c.strip()
         ]
         flags = [
-            _clean_str(f, 180)
+            _clean_str(f, 240)
             for f in raw["verification_flags"][:3]
             if isinstance(f, str) and f.strip()
         ]

@@ -48,7 +48,7 @@
               <span class="feat-num">01</span>
               <div>
                 <strong>Real Phone Call</strong>
-                <p>~1.2s Twilio + Gemini Live audio with instant barge-in &amp; 10s silence check-ins.</p>
+                <p>~1.2s Twilio + Gemini Live audio with instant barge-in &amp; 8s silence check-ins.</p>
               </div>
             </div>
             <div class="feature-tile">
@@ -86,6 +86,21 @@
           </ol>
 
           <p id="mission-message" class="mission-status" role="status" aria-live="polite"></p>
+
+          <!-- Post-Call Analyzing Loading Screen -->
+          <div id="analyzing-card" class="analyzing-card" hidden role="status" aria-live="polite">
+            <div class="radar-spinner" aria-hidden="true">
+              <span class="radar-ring"></span>
+              <span class="radar-core"></span>
+            </div>
+            <h3 class="analyzing-title" id="analyzing-title">Building Your Coaching Report...</h3>
+            <p class="analyzing-sub" id="analyzing-sub">Gemini is evaluating your stereo recording (~10–15 seconds).</p>
+            <ul class="analyzing-steps">
+              <li>Uploading dual-channel stereo recording</li>
+              <li>Scoring technical depth, evidence &amp; follow-up resilience</li>
+              <li>Pinpointing clickable timestamped coaching clips</li>
+            </ul>
+          </div>
 
           <!-- Top Stereo Audio Deck -->
           <div id="audio-deck" class="audio-deck" hidden>
@@ -287,7 +302,7 @@
             <dl class="dossier-facts">
               <div><dt>Role</dt><dd id="brief-role">Not set yet</dd></div>
               <div><dt>Format</dt><dd id="brief-format">Recruiter · Hard · 5 min</dd></div>
-              <div><dt>Guardrails</dt><dd>10s silence check-in · Instant barge-in</dd></div>
+              <div><dt>Guardrails</dt><dd>8s silence check-in · Instant barge-in</dd></div>
             </dl>
 
             <div class="precheck-box">
@@ -318,27 +333,130 @@
         </div>
       </section>
 
-      <section class="glass-card" role="tabpanel" id="panel-manager" aria-labelledby="tab-manager" hidden>
-        <div class="hero">
-          <span class="pill" id="hm-badge">Sample Preview · Updates Live After Call</span>
-          <h1>Hiring Manager Summary View</h1>
-          <p class="lede">Objective, content-based follow-up notes generated from the same post-call evaluation to support fair human hiring decisions.</p>
+      <section class="panel" role="tabpanel" id="panel-manager" aria-labelledby="tab-manager" hidden>
+        <div class="hr-grid">
+          <!-- Left: Multi-Associate Screening Builder -->
+          <section class="glass-card">
+            <div class="card-header">
+              <span class="pill">Hiring Manager Screening Studio</span>
+              <h1>Schedule AI Screening Calls</h1>
+              <p class="card-sub">Configure a role once, add up to 5 associates, and schedule automated first-round phone screens. Use only demo contacts who have agreed to be called.</p>
+            </div>
+
+            <form id="hr-form">
+              <div class="field">
+                <label for="hr-access-code">Recruiter access code</label>
+                <input id="hr-access-code" name="access_code" type="password" maxlength="64" required autocomplete="off" placeholder="Enter Hiring Manager code (judges &amp; team only)">
+                <p class="note">Protects outbound screening calls. Practice Studio stays open with no code.</p>
+              </div>
+
+              <div class="pair">
+                <div class="field">
+                  <label for="hr-organizer">Company or your name</label>
+                  <input id="hr-organizer" name="organizer_name" maxlength="50" required placeholder="Acme Cloud Recruiting">
+                  <p class="note">Spoken aloud in the call disclosure (up to 5 words, no periods).</p>
+                </div>
+                <div class="field">
+                  <label for="hr-role-input">Target role</label>
+                  <input id="hr-role-input" name="role" maxlength="100" required placeholder="Senior Data Scientist">
+                </div>
+              </div>
+
+              <div class="pair">
+                <div class="field">
+                  <label for="hr-round-select">Interview round</label>
+                  <select id="hr-round-select" name="round">
+                    <option value="recruiter">1. Recruiter Screen</option>
+                    <option value="technical" selected>2. Technical Deep Dive</option>
+                    <option value="bar_raiser">3. Bar Raiser</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="hr-style-select">Interviewer style</label>
+                  <select id="hr-style-select" name="difficulty">
+                    <option value="soft">Soft</option>
+                    <option value="hard" selected>Hard</option>
+                    <option value="tough">Tough</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="pair">
+                <div class="field">
+                  <label for="hr-duration-select">Call length</label>
+                  <select id="hr-duration-select" name="duration_seconds">
+                    <option value="90">90 Seconds (Quick Drill)</option>
+                    <option value="300" selected>5 Minutes (Full Screen)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="hr-topics-input">Key skills / topics <span class="optional">optional</span></label>
+                  <input id="hr-topics-input" name="topics" maxlength="300" placeholder="Python, BigQuery, system design">
+                </div>
+              </div>
+
+              <div class="hr-associates-head">
+                <h2 class="section-heading">Associates to Screen (<span id="hr-assoc-count">1</span> / 5)</h2>
+                <button type="button" id="hr-add-associate-btn" class="tool-btn">+ Add Associate</button>
+              </div>
+              <div id="hr-associates-list" class="hr-associates-list"></div>
+
+              <label class="consent">
+                <input type="checkbox" id="hr-consent" name="consent" required>
+                <span>I confirm each listed associate gave permission to receive this automated, recorded AI screening call, and that recordings &amp; notes will be reviewed by a human.</span>
+              </label>
+
+              <button type="submit" id="hr-submit-btn" class="primary-btn">Schedule Screening Calls</button>
+              <p id="hr-form-message" class="status-banner" role="status" aria-live="polite" hidden></p>
+            </form>
+          </section>
+
+          <!-- Right: Live Pipeline Monitor & Hiring Manager Summary -->
+          <div class="hr-sidebar">
+            <section class="glass-card">
+              <div class="hr-pipeline-head">
+                <div>
+                  <span class="pill pill-live">Live Monitor</span>
+                  <h2>Screening Pipeline</h2>
+                </div>
+                <button type="button" id="hr-clear-finished-btn" class="mini-btn" hidden>Clear Finished</button>
+              </div>
+              <p class="note">Keep this browser tab open while calls are scheduled so live status and cancel controls stay active. Up to 3 calls run at once; extra associates wait in queue automatically.</p>
+              <div id="hr-pipeline-list" class="hr-pipeline-list">
+                <p class="note" id="hr-pipeline-empty">No scheduled screening calls yet. Add associates on the left to start monitoring.</p>
+              </div>
+            </section>
+
+            <section class="glass-card" id="hr-summary-card">
+              <div class="hero">
+                <span class="pill" id="hm-badge">Sample Preview · Updates Live After Call</span>
+                <h2>Hiring Manager Summary</h2>
+                <p class="p5-banner">AI-generated notes. Review the recording yourself before deciding.</p>
+              </div>
+
+              <dl class="facts">
+                <div><dt>Candidate</dt><dd id="hm-candidate">Sample Candidate</dd></div>
+                <div><dt>Role</dt><dd id="hm-role">Senior Data Scientist</dd></div>
+                <div><dt>Round</dt><dd id="hm-round">2. Technical · Tough</dd></div>
+                <div><dt>Authenticity Signal</dt><dd id="hm-auth">High</dd></div>
+              </dl>
+
+              <div id="hm-audio-wrap" class="audio-deck" hidden>
+                <p class="deck-label">Stereo Call Recording</p>
+                <p class="deck-sub">Left: Candidate · Right: AI Interviewer</p>
+                <audio id="hm-audio" controls preload="metadata"></audio>
+              </div>
+
+              <h3 class="section-heading">Depth &amp; Follow-Up Notes</h3>
+              <ul class="notes-list" id="hm-notes">
+                <li>Explained BigQuery partitioning &amp; clustering trade-offs clearly when probed on query cost.</li>
+                <li>Mentioned pre-aggregation for join fan-out, but did not cover terabyte-scale skew alternatives.</li>
+                <li>Suggested human follow-up: ask how they design holdout groups for real-time reporting latency.</li>
+              </ul>
+              <p class="note">Notes support a human decision and focus strictly on technical substance, metrics, and ownership. This view never ranks or auto-rejects candidates and never scores accents, pauses, or punctuality.</p>
+            </section>
+          </div>
         </div>
-
-        <dl class="facts">
-          <div><dt>Candidate</dt><dd id="hm-candidate">Sample Candidate</dd></div>
-          <div><dt>Role</dt><dd id="hm-role">Senior Data Scientist</dd></div>
-          <div><dt>Round</dt><dd id="hm-round">2. Technical · Tough</dd></div>
-          <div><dt>Authenticity Signal</dt><dd id="hm-auth">High</dd></div>
-        </dl>
-
-        <h2 class="section-heading">Depth &amp; Follow-Up Notes</h2>
-        <ul class="notes-list" id="hm-notes">
-          <li>Explained BigQuery partitioning &amp; clustering trade-offs clearly when probed on query cost.</li>
-          <li>Mentioned pre-aggregation for join fan-out, but did not cover terabyte-scale skew alternatives.</li>
-          <li>Suggested human follow-up: ask how they design holdout groups for real-time reporting latency.</li>
-        </ul>
-        <p class="note">Notes support a human decision and focus strictly on technical substance, metrics, and ownership. This view never scores accents, pauses, or punctuality.</p>
       </section>
     </main>
   </div>

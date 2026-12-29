@@ -233,7 +233,7 @@ label, legend {
 
 .optional { font-weight: 400; color: var(--muted); font-size: 0.78rem; }
 
-input[type="text"], input[type="tel"], input:not([type]), textarea {
+input[type="text"], input[type="tel"], input[type="password"], input:not([type]), textarea, select {
   width: 100%;
   background: rgba(2, 6, 23, 0.55);
   color: var(--text);
@@ -245,7 +245,7 @@ input[type="text"], input[type="tel"], input:not([type]), textarea {
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-input:focus, textarea:focus {
+input:focus, textarea:focus, select:focus {
   outline: none;
   border-color: var(--cyan);
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
@@ -506,6 +506,67 @@ textarea { resize: vertical; min-height: 120px; }
 .step.done .step-dot { background: var(--emerald); color: #022c22; }
 .mission-status { margin: 0 0 16px; font-size: 0.92rem; color: #cbd5e1; }
 
+/* Post-Call Analyzing Loading Card */
+.analyzing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 34px 22px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.14), rgba(2, 6, 23, 0.72) 70%);
+  border: 1px solid var(--border-glow);
+}
+
+.radar-spinner {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid rgba(56, 189, 248, 0.2);
+  border-top-color: var(--cyan);
+  border-right-color: var(--indigo);
+  animation: spin 0.9s linear infinite;
+}
+
+.radar-core {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--cyan), var(--indigo));
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.75);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.analyzing-title { margin: 0 0 6px; font-size: 1.15rem; font-weight: 700; color: #f8fafc; }
+.analyzing-sub { margin: 0 0 16px; font-size: 0.88rem; color: var(--muted); }
+
+.analyzing-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+  text-align: left;
+  font-size: 0.83rem;
+  color: #bae6fd;
+}
+
+.analyzing-steps li::before {
+  content: "✦ ";
+  color: var(--cyan);
+}
+
 .audio-deck { padding: 16px; border-radius: 14px; background: rgba(2, 6, 23, 0.65); border: 1px solid var(--border-glow); margin-bottom: 20px; }
 .audio-deck-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .deck-label { margin: 0; font-weight: 700; font-size: 0.92rem; color: #f8fafc; }
@@ -558,8 +619,88 @@ textarea { resize: vertical; min-height: 120px; }
 .facts dd { margin: 3px 0 0; font-weight: 700; color: #f8fafc; }
 .notes-list { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; color: #e2e8f0; font-size: 0.92rem; }
 
+/* Hiring Manager Multi-Associate Studio */
+.hr-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 0.95fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.hr-associates-head, .hr-pipeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+
+.hr-associates-head .section-heading { margin: 0; }
+.hr-associates-list { display: grid; gap: 12px; margin-bottom: 16px; }
+
+.assoc-card {
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid var(--border);
+}
+
+.assoc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.assoc-title { font-size: 0.86rem; font-weight: 700; color: var(--cyan); }
+.assoc-error { margin: 8px 0 0; font-size: 0.8rem; color: #fecdd3; }
+.assoc-ok { margin: 8px 0 0; font-size: 0.8rem; color: var(--emerald); }
+
+.hr-pipeline-list { display: grid; gap: 10px; margin-top: 12px; }
+
+.pipe-row {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pipe-name { margin: 0; font-weight: 700; font-size: 0.9rem; color: #f8fafc; }
+.pipe-meta { margin: 2px 0 0; font-size: 0.78rem; color: var(--muted); }
+.pipe-actions { display: flex; align-items: center; gap: 8px; }
+
+.pipe-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.pipe-badge.done { background: rgba(52, 211, 153, 0.16); color: var(--emerald); }
+.pipe-badge.warn { background: rgba(251, 191, 36, 0.16); color: var(--amber); }
+.pipe-badge.err { background: rgba(251, 113, 133, 0.16); color: var(--rose); }
+
+.p5-banner {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  font-size: 0.82rem;
+  color: #fde68a;
+}
+
+#hm-audio { width: 100%; height: 38px; margin-top: 8px; }
+
 @media (max-width: 900px) {
-  .studio-grid, .feature-strip { grid-template-columns: 1fr; }
+  .studio-grid, .feature-strip, .hr-grid { grid-template-columns: 1fr; }
   .dossier-card { position: static; }
 }
 
