@@ -450,12 +450,23 @@ def test_verify_resume_precheck_and_website_ui_elements(m3_client):
     assert client.post("/verify-resume", json=payload).status_code == 403
 
     # Website UI includes confirm modal, PDF spinner, feature strip, pre-check & J1 CSS rule
+    import re
+
     page = client.get("/")
     assert page.status_code == 200
     for marker in ("confirm-modal", "pdf-loader", "precheck-btn", "feature-strip", "analyzing-card"):
         assert marker in page.text
+    # U1/U5/Round 31 UI guards: exactly 2 tabs, no inline styles, no duplicate IDs, no external http assets
+    assert len(re.findall(r'role="tab"', page.text)) == 2
+    assert 'style="' not in page.text
+    ids = re.findall(r'\bid="([^"]+)"', page.text)
+    assert len(ids) == len(set(ids)), f"Duplicate IDs: {[x for x in ids if ids.count(x) > 1]}"
+    assert "http://" not in page.text and "https://" not in page.text
+
     css = client.get("/static/style.css")
     assert "[hidden] { display: none !important; }" in css.text
+    assert "http://" not in css.text and "https://" not in css.text
+    assert "data:" not in css.text
 
 
 @pytest.mark.asyncio

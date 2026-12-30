@@ -3,73 +3,114 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Twilio HirePrep AI — Real-Time Voice Interview Coach</title>
+  <title>Twilio HirePrep AI — Voice AI Interview Studio</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <div class="bg-orb orb-1" aria-hidden="true"></div>
-  <div class="bg-orb orb-2" aria-hidden="true"></div>
-
-  <nav class="navbar">
+  <!-- Standard SaaS Top Navigation Bar -->
+  <header class="navbar">
     <div class="nav-inner">
-      <div class="brand-wrap">
+      <a class="brand-wrap" href="#top" id="brand-home-link">
         <div class="logo-ring">
-          <img src="/static/logo.jpg" alt="Twilio HirePrep AI mascot" class="brand-logo" width="44" height="44">
+          <img src="/static/logo.jpg" alt="Twilio HirePrep AI mascot" class="brand-logo" width="38" height="38">
         </div>
-        <div>
+        <div class="brand-copy">
           <div class="brand-title-row">
-            <p class="brand">Twilio HirePrep AI</p>
-            <div class="wave-bars" aria-hidden="true">
-              <span></span><span></span><span></span><span></span><span></span>
-            </div>
+            <span class="brand">Twilio HirePrep AI</span>
+            <span class="wave-bars" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </span>
           </div>
-          <p class="brand-sub">Twilio Media Streams · Gemini Live · Cloud Run</p>
+          <span class="brand-sub">Voice AI Interview Studio</span>
         </div>
-      </div>
+      </a>
 
-      <div class="tabs" role="tablist" aria-label="Views">
-        <button role="tab" id="tab-practice" aria-controls="panel-practice" aria-selected="true">Interview Studio</button>
-        <button role="tab" id="tab-manager" aria-controls="panel-manager" aria-selected="false" tabindex="-1">Hiring Manager</button>
+      <nav class="nav-center" aria-label="Primary navigation">
+        <div class="tabs" role="tablist" aria-label="Workspaces">
+          <button type="button" role="tab" id="tab-practice" aria-controls="panel-practice" aria-selected="true">Practice Studio</button>
+          <button type="button" role="tab" id="tab-manager" aria-controls="panel-manager" aria-selected="false" tabindex="-1">Hiring Manager</button>
+        </div>
+        <div class="nav-links">
+          <a href="#how-it-works" class="nav-link">How It Works</a>
+          <a href="#privacy" class="nav-link">Privacy</a>
+        </div>
+      </nav>
+
+      <div class="nav-right">
+        <button type="button" id="nav-cta-btn" class="nav-cta">Start Practice Call</button>
       </div>
     </div>
-  </nav>
+  </header>
 
-  <div class="shell">
+  <div class="shell" id="top">
     <main>
+      <!-- ==================== PRACTICE STUDIO PANEL ==================== -->
       <section class="panel" role="tabpanel" id="panel-practice" aria-labelledby="tab-practice">
-        <!-- Website Hero Banner -->
-        <header id="site-hero" class="site-hero">
-          <span class="pill">Live AI Phone Screen · Zero App Install</span>
-          <h1>Practice on a real ringing phone before the real recruiter calls.</h1>
-          <p class="hero-sub">Upload your resume, get an instant credibility &amp; claim pre-check, receive a real phone call in seconds, and review your timestamped stereo coaching report the moment you hang up.</p>
-          <div class="feature-strip">
-            <div class="feature-tile">
-              <span class="feat-num">01</span>
-              <div>
-                <strong>Real Phone Call</strong>
-                <p>~1.2s Twilio + Gemini Live audio with instant barge-in &amp; 8s silence check-ins.</p>
+        <!-- Split 2-Column Editorial Hero -->
+        <section id="site-hero" class="hero-split">
+          <div class="hero-copy">
+            <span class="pill">Voice AI Interview Platform · Zero App Install</span>
+            <h1>Practice interviews on a real phone call. Coached the moment you hang up.</h1>
+            <p class="hero-sub">Upload your resume, scan your claims in seconds, answer a live Twilio + Gemini AI phone screen, and review your timestamped stereo coaching report immediately after the call.</p>
+            <div class="hero-actions">
+              <button type="button" id="hero-start-btn" class="primary-btn hero-primary">Start a Practice Call</button>
+              <a href="#how-it-works" class="ghost-btn hero-secondary">See How It Works</a>
+            </div>
+            <ul class="trust-strip" aria-label="Powered by">
+              <li><span class="trust-dot" aria-hidden="true"></span>Twilio Media Streams</li>
+              <li><span class="trust-dot" aria-hidden="true"></span>Gemini Live Audio</li>
+              <li><span class="trust-dot" aria-hidden="true"></span>Google Cloud Run</li>
+              <li><span class="trust-dot" aria-hidden="true"></span>No App Download</li>
+            </ul>
+          </div>
+
+          <!-- High-Contrast Sample Product Preview Card (Static Data, Zero Reused IDs) -->
+          <div class="hero-preview" aria-label="Sample practice report preview">
+            <div class="preview-top">
+              <span class="preview-tag">Sample Preview · Practice Report</span>
+              <span class="preview-live-dot"><span class="dot-green" aria-hidden="true"></span>Stereo Audio</span>
+            </div>
+
+            <div class="preview-call-bar">
+              <div class="preview-call-info">
+                <p class="preview-caller">Twilio HirePrep AI</p>
+                <p class="preview-meta">Technical Screen · Tough · 04:42</p>
+              </div>
+              <span class="preview-score-chip">84 / 100</span>
+            </div>
+
+            <div class="preview-bars" aria-hidden="true">
+              <div class="preview-bar-row">
+                <div class="preview-bar-label"><span>Technical Depth</span><span>88</span></div>
+                <div class="preview-track"><div class="preview-fill sample-bar-88"></div></div>
+              </div>
+              <div class="preview-bar-row">
+                <div class="preview-bar-label"><span>Concrete Evidence</span><span>82</span></div>
+                <div class="preview-track"><div class="preview-fill sample-bar-82"></div></div>
+              </div>
+              <div class="preview-bar-row">
+                <div class="preview-bar-label"><span>Clarity &amp; Conciseness</span><span>90</span></div>
+                <div class="preview-track"><div class="preview-fill sample-bar-90"></div></div>
+              </div>
+              <div class="preview-bar-row">
+                <div class="preview-bar-label"><span>Follow-Up Resilience</span><span>76</span></div>
+                <div class="preview-track"><div class="preview-fill sample-bar-76"></div></div>
               </div>
             </div>
-            <div class="feature-tile">
-              <span class="feat-num">02</span>
-              <div>
-                <strong>Resume Claim Probing</strong>
-                <p>Anti-flattery rounds that grill real metrics and check resume consistency.</p>
+
+            <div class="preview-moment">
+              <div class="preview-moment-head">
+                <span class="preview-moment-title">Key Moment · Query Cost Probing</span>
+                <span class="preview-clip-pill">01:18 – 01:44</span>
               </div>
-            </div>
-            <div class="feature-tile">
-              <span class="feat-num">03</span>
-              <div>
-                <strong>Instant Stereo Report</strong>
-                <p>Clickable clip playback, Authenticity &amp; Depth Signal, and one-click audio delete.</p>
-              </div>
+              <p class="preview-moment-copy">Quantified partition savings clearly; follow-up missed skew mitigation at terabyte scale.</p>
             </div>
           </div>
-        </header>
+        </section>
 
         <!-- Live Call Mission Tracker & Instant Post-Call Report -->
-        <section id="live-mission" class="glass-card mission-card" hidden>
+        <section id="live-mission" class="surface-card mission-card" hidden>
           <div class="mission-head">
             <div>
               <span class="pill pill-live" id="mission-badge">Live Session</span>
@@ -174,246 +215,301 @@
           </div>
         </section>
 
-        <!-- 2-Column Interactive Studio Workspace -->
-        <div id="setup-card" class="studio-grid">
-          <section class="glass-card studio-form-card">
-            <div class="card-header">
-              <h2>Configure Your Practice Screen</h2>
-              <p class="card-sub">Customize your interviewer, attach a resume, and we'll dial your phone.</p>
-            </div>
+        <!-- 2-Column Guided Practice Studio Workspace -->
+        <section id="setup-card" class="studio-section" aria-label="Configure practice call">
+          <div class="section-intro">
+            <span class="eyebrow">Practice Studio</span>
+            <h2>Configure your live phone screen</h2>
+            <p class="section-sub">Pick a role, optionally attach your resume for claim-probing, and receive a real call in seconds.</p>
+          </div>
 
-            <form id="call-form">
-              <div class="pair">
-                <div class="field">
-                  <label for="candidate-name">Your name <span class="optional">optional</span></label>
-                  <input id="candidate-name" name="candidate_name" maxlength="60" autocomplete="given-name" placeholder="Raghavan">
-                </div>
-                <div class="field">
-                  <label for="role">Target role</label>
-                  <input id="role" name="role" maxlength="100" required placeholder="Senior Data Scientist">
-                </div>
-              </div>
+          <div class="studio-grid">
+            <div class="surface-card studio-form-card">
+              <form id="call-form">
+                <!-- Step 1 -->
+                <div class="step-block">
+                  <div class="step-header">
+                    <span class="step-badge">1</span>
+                    <div>
+                      <h3>Role &amp; Interviewer</h3>
+                      <p class="step-desc">Choose a quick preset or type any target position.</p>
+                    </div>
+                  </div>
 
-              <fieldset class="choice-group">
-                <legend>Interview Round</legend>
-                <div class="choices">
-                  <label class="choice">
-                    <input type="radio" name="round" value="recruiter" checked>
-                    <span class="choice-body"><b>1. Recruiter</b><small>Background, scope &amp; fit</small></span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="round" value="technical">
-                    <span class="choice-body"><b>2. Technical</b><small>Deep dive on one project</small></span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="round" value="bar_raiser">
-                    <span class="choice-body"><b>3. Bar Raiser</b><small>System design &amp; trade-offs</small></span>
-                  </label>
-                </div>
-              </fieldset>
+                  <div class="role-chips" aria-label="Quick role presets">
+                    <button type="button" class="chip-btn" data-role="Senior Data Scientist">Senior Data Scientist</button>
+                    <button type="button" class="chip-btn" data-role="Full-Stack Software Engineer">Full-Stack Engineer</button>
+                    <button type="button" class="chip-btn" data-role="Product Manager">Product Manager</button>
+                    <button type="button" class="chip-btn" data-role="Cloud Solutions Architect">Cloud Architect</button>
+                  </div>
 
-              <fieldset class="choice-group">
-                <legend>Interviewer Style</legend>
-                <div class="choices">
-                  <label class="choice">
-                    <input type="radio" name="difficulty" value="soft">
-                    <span class="choice-body"><b>Soft</b><small>Supportive, gives a hint</small></span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="difficulty" value="hard" checked>
-                    <span class="choice-body"><b>Hard</b><small>Neutral, probes weak spots</small></span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="difficulty" value="tough">
-                    <span class="choice-body"><b>Tough</b><small>Skeptical, demands evidence</small></span>
-                  </label>
-                </div>
-              </fieldset>
+                  <div class="pair">
+                    <div class="field">
+                      <label for="candidate-name">Your name <span class="optional">optional</span></label>
+                      <input id="candidate-name" name="candidate_name" maxlength="60" autocomplete="given-name" placeholder="Raghavan">
+                    </div>
+                    <div class="field">
+                      <label for="role">Target role</label>
+                      <input id="role" name="role" maxlength="100" required placeholder="Senior Data Scientist">
+                    </div>
+                  </div>
 
-              <fieldset class="choice-group">
-                <legend>Call Length</legend>
-                <div class="choices choices-2">
-                  <label class="choice">
-                    <input type="radio" name="duration_seconds" value="90">
-                    <span class="choice-body"><b>90 Seconds</b><small>Quick drill &amp; demo mode</small></span>
-                  </label>
-                  <label class="choice">
-                    <input type="radio" name="duration_seconds" value="300" checked>
-                    <span class="choice-body"><b>5 Minutes</b><small>Full realistic phone screen</small></span>
-                  </label>
-                </div>
-              </fieldset>
+                  <fieldset class="choice-group">
+                    <legend>Interview Round</legend>
+                    <div class="choices">
+                      <label class="choice">
+                        <input type="radio" name="round" value="recruiter" checked>
+                        <span class="choice-body"><b>1. Recruiter</b><small>Background, scope &amp; fit</small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="round" value="technical">
+                        <span class="choice-body"><b>2. Technical</b><small>Deep dive on one project</small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="round" value="bar_raiser">
+                        <span class="choice-body"><b>3. Bar Raiser</b><small>System design &amp; trade-offs</small></span>
+                      </label>
+                    </div>
+                  </fieldset>
 
-              <div class="field">
-                <label for="topics">Key skills or topics to focus on <span class="optional">optional</span></label>
-                <input id="topics" name="topics" maxlength="300" placeholder="Python, BigQuery, A/B testing, system design">
-              </div>
+                  <fieldset class="choice-group">
+                    <legend>Interviewer Style</legend>
+                    <div class="choices">
+                      <label class="choice">
+                        <input type="radio" name="difficulty" value="soft">
+                        <span class="choice-body"><b>Soft</b><small>Supportive, gives a hint</small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="difficulty" value="hard" checked>
+                        <span class="choice-body"><b>Hard</b><small>Neutral, probes weak spots</small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="difficulty" value="tough">
+                        <span class="choice-body"><b>Tough</b><small>Skeptical, demands evidence</small></span>
+                      </label>
+                    </div>
+                  </fieldset>
 
-              <div class="field">
-                <div class="label-row">
-                  <label for="resume">Resume or background <span class="optional">optional</span></label>
-                  <div class="input-tools">
-                    <label class="tool-btn" for="resume-file">Upload PDF / TXT</label>
-                    <input id="resume-file" type="file" accept=".pdf,.txt,application/pdf,text/plain" hidden>
-                    <button type="button" id="mic-button" class="tool-btn mic-btn" hidden aria-pressed="false">
-                      <span class="mic-dot" aria-hidden="true"></span>
-                      <span id="mic-label">Speak with Mic</span>
-                    </button>
+                  <fieldset class="choice-group">
+                    <legend>Call Length</legend>
+                    <div class="choices choices-2">
+                      <label class="choice">
+                        <input type="radio" name="duration_seconds" value="90">
+                        <span class="choice-body"><b>90 Seconds</b><small>Quick drill &amp; demo mode</small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="duration_seconds" value="300" checked>
+                        <span class="choice-body"><b>5 Minutes</b><small>Full realistic phone screen</small></span>
+                      </label>
+                    </div>
+                  </fieldset>
+
+                  <div class="field">
+                    <label for="topics">Key skills or topics to focus on <span class="optional">optional</span></label>
+                    <input id="topics" name="topics" maxlength="300" placeholder="Python, BigQuery, A/B testing, system design">
                   </div>
                 </div>
 
-                <!-- PDF Loading Spinner Banner -->
-                <div id="pdf-loader" class="loader-row" hidden role="status" aria-live="polite">
-                  <span class="spinner" aria-hidden="true"></span>
-                  <span id="pdf-loader-text">Extracting PDF resume in isolated sandbox...</span>
+                <!-- Step 2 -->
+                <div class="step-block">
+                  <div class="step-header">
+                    <span class="step-badge">2</span>
+                    <div>
+                      <h3>Resume &amp; Claim Pre-Check</h3>
+                      <p class="step-desc">Attach a PDF/TXT, speak with your mic, or paste highlights.</p>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <div class="label-row">
+                      <label for="resume">Resume or background <span class="optional">optional</span></label>
+                      <div class="input-tools">
+                        <label class="tool-btn" for="resume-file">Upload PDF / TXT</label>
+                        <input id="resume-file" type="file" accept=".pdf,.txt,application/pdf,text/plain" hidden>
+                        <button type="button" id="mic-button" class="tool-btn mic-btn" hidden aria-pressed="false">
+                          <span class="mic-dot" aria-hidden="true"></span>
+                          <span id="mic-label">Speak with Mic</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div id="pdf-loader" class="loader-row" hidden role="status" aria-live="polite">
+                      <span class="spinner" aria-hidden="true"></span>
+                      <span id="pdf-loader-text">Extracting PDF resume in isolated sandbox...</span>
+                    </div>
+
+                    <textarea id="resume" name="resume_text" rows="5" maxlength="8000" aria-describedby="resume-note" placeholder="Paste resume highlights, upload a PDF/TXT, or tap Speak with Mic to describe the projects you want to be grilled on..."></textarea>
+                    <p class="note" id="upload-status" role="status" aria-live="polite"></p>
+                    <p class="note" id="resume-note">
+                      <span id="resume-count">0</span> / 8,000 chars · PDF/TXT up to 2 MB (5 pages, extracted in memory—original file is not kept). Resume text and the call recording are sent to Google Gemini for the live call and report. Browser mic may send audio to your browser's cloud speech service; typing always works. Resume text expires after 24 hours (deletion may take up to a day longer); your name, role, topics, coaching report, and recording are kept for 7 days (you can delete the audio recording immediately after the call).
+                    </p>
+                  </div>
                 </div>
 
-                <textarea id="resume" name="resume_text" rows="6" maxlength="8000" aria-describedby="resume-note" placeholder="Paste resume highlights, upload a PDF/TXT, or tap Speak with Mic to describe the projects you want to be grilled on..."></textarea>
-                <p class="note" id="upload-status" role="status" aria-live="polite"></p>
-                <p class="note" id="resume-note">
-                  <span id="resume-count">0</span> / 8,000 chars · PDF/TXT up to 2 MB (5 pages, extracted in memory—original file is not kept). Resume text and the call recording are sent to Google Gemini for the live call and report. Browser mic may send audio to your browser's cloud speech service; typing always works. Resume text expires after 24 hours (deletion may take up to a day longer); your name, role, topics, coaching report, and recording are kept for 7 days (you can delete the audio recording immediately after the call).
-                </p>
-              </div>
+                <!-- Step 3 -->
+                <div class="step-block step-block-last">
+                  <div class="step-header">
+                    <span class="step-badge">3</span>
+                    <div>
+                      <h3>Phone &amp; Launch</h3>
+                      <p class="step-desc">We'll show a confirmation step before dialing your phone.</p>
+                    </div>
+                  </div>
 
-              <div class="field">
-                <label for="phone">Your phone number</label>
-                <input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="32" required placeholder="+1 404 555 0123" aria-describedby="phone-note">
-                <p class="note" id="phone-note">US numbers only, starting with +1. Never stored in plain text.</p>
-              </div>
+                  <div class="field">
+                    <label for="phone">Your phone number</label>
+                    <input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="32" required placeholder="+1 404 555 0123" aria-describedby="phone-note">
+                    <p class="note" id="phone-note">US numbers only, starting with +1. Never stored in plain text.</p>
+                  </div>
 
-              <label class="consent">
-                <input type="checkbox" name="consent" required>
-                <span>This is my phone number, and I agree to receive an automated AI practice call (recorded and sent to Google Gemini for my post-call report; audio recording deletable anytime).</span>
-              </label>
+                  <label class="consent">
+                    <input type="checkbox" name="consent" required>
+                    <span>This is my phone number, and I agree to receive an automated AI practice call (recorded and sent to Google Gemini for my post-call report; audio recording deletable anytime).</span>
+                  </label>
 
-              <button type="submit" id="call-button" class="primary-btn">
-                <span>Call Me Now</span>
-              </button>
-              <p id="message" class="status-banner" role="status" aria-live="polite" hidden></p>
-            </form>
-          </section>
-
-          <!-- Right Sidebar: Live Interviewer Dossier & AI Resume Pre-Check -->
-          <aside class="glass-card dossier-card" aria-label="Live Interviewer Brief">
-            <span class="pill">Live Pre-Call Dossier</span>
-            <h2 class="dossier-title">AI Interviewer Brief</h2>
-            <p class="card-sub">Updates live as you configure your call or upload a resume.</p>
-
-            <dl class="dossier-facts">
-              <div><dt>Role</dt><dd id="brief-role">Not set yet</dd></div>
-              <div><dt>Format</dt><dd id="brief-format">Recruiter · Hard · 5 min</dd></div>
-              <div><dt>Guardrails</dt><dd>8s silence check-in · Instant barge-in</dd></div>
-            </dl>
-
-            <div class="precheck-box">
-              <div class="precheck-head">
-                <span class="card-eyebrow">AI Resume Pre-Check</span>
-                <button type="button" id="precheck-btn" class="mini-btn">Scan Now</button>
-              </div>
-
-              <div id="precheck-loader" class="loader-row" hidden>
-                <span class="spinner" aria-hidden="true"></span>
-                <span>Scanning resume claims &amp; consistency...</span>
-              </div>
-
-              <p id="precheck-empty" class="note">Optional: click Scan Now after pasting or uploading to preview claims to expect. Clicking Scan Now sends your resume text to Google Gemini.</p>
-
-              <div id="precheck-results" hidden>
-                <div id="precheck-flags-wrap" class="precheck-section" hidden>
-                  <p class="precheck-label flag-label">Details to Be Ready to Explain</p>
-                  <ul id="precheck-flags" class="precheck-list flag-list"></ul>
+                  <button type="submit" id="call-button" class="primary-btn">
+                    <span>Call Me Now</span>
+                  </button>
+                  <p id="message" class="status-banner" role="status" aria-live="polite" hidden></p>
                 </div>
-                <div id="precheck-claims-wrap" class="precheck-section" hidden>
-                  <p class="precheck-label">Technical Claims to Probe</p>
-                  <ul id="precheck-claims" class="precheck-list"></ul>
-                </div>
-              </div>
+              </form>
             </div>
-          </aside>
-        </div>
+
+            <!-- Right Sidebar: Live Interviewer Dossier & AI Resume Pre-Check -->
+            <aside class="surface-card dossier-card" aria-label="Live Interviewer Brief">
+              <span class="pill">Live Pre-Call Dossier</span>
+              <h3 class="dossier-title">AI Interviewer Brief</h3>
+              <p class="card-sub">Updates live as you configure your call or upload a resume.</p>
+
+              <dl class="dossier-facts">
+                <div><dt>Role</dt><dd id="brief-role">Not set yet</dd></div>
+                <div><dt>Format</dt><dd id="brief-format">Recruiter · Hard · 5 min</dd></div>
+                <div><dt>Guardrails</dt><dd>8s silence check-in · Instant barge-in</dd></div>
+              </dl>
+
+              <div class="precheck-box">
+                <div class="precheck-head">
+                  <span class="card-eyebrow">AI Resume Pre-Check</span>
+                  <button type="button" id="precheck-btn" class="mini-btn">Scan Now</button>
+                </div>
+
+                <div id="precheck-loader" class="loader-row" hidden>
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>Scanning resume claims &amp; consistency...</span>
+                </div>
+
+                <p id="precheck-empty" class="note">Optional: click Scan Now after pasting or uploading to preview claims to expect. Clicking Scan Now sends your resume text to Google Gemini.</p>
+
+                <div id="precheck-results" hidden>
+                  <div id="precheck-flags-wrap" class="precheck-section" hidden>
+                    <p class="precheck-label flag-label">Details to Be Ready to Explain</p>
+                    <ul id="precheck-flags" class="precheck-list flag-list"></ul>
+                  </div>
+                  <div id="precheck-claims-wrap" class="precheck-section" hidden>
+                    <p class="precheck-label">Technical Claims to Probe</p>
+                    <ul id="precheck-claims" class="precheck-list"></ul>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
       </section>
 
+      <!-- ==================== HIRING MANAGER PANEL ==================== -->
       <section class="panel" role="tabpanel" id="panel-manager" aria-labelledby="tab-manager" hidden>
+        <div class="section-intro">
+          <span class="eyebrow">Hiring Manager Studio</span>
+          <h1>Schedule AI Screening Calls</h1>
+          <p class="section-sub">Configure a role once, add up to 5 associates, and monitor live automated phone screens. Use only demo contacts who have agreed to be called.</p>
+        </div>
+
         <div class="hr-grid">
           <!-- Left: Multi-Associate Screening Builder -->
-          <section class="glass-card">
-            <div class="card-header">
-              <span class="pill">Hiring Manager Screening Studio</span>
-              <h1>Schedule AI Screening Calls</h1>
-              <p class="card-sub">Configure a role once, add up to 5 associates, and schedule automated first-round phone screens. Use only demo contacts who have agreed to be called.</p>
-            </div>
-
+          <section class="surface-card">
             <form id="hr-form">
-              <div class="field">
-                <label for="hr-access-code">Recruiter access code</label>
-                <input id="hr-access-code" name="access_code" type="password" maxlength="64" required autocomplete="off" placeholder="Enter Hiring Manager code (judges &amp; team only)">
-                <p class="note">Protects outbound screening calls. Practice Studio stays open with no code.</p>
+              <div class="step-block">
+                <div class="step-header">
+                  <span class="step-badge">1</span>
+                  <div>
+                    <h3>Recruiter Access &amp; Role</h3>
+                    <p class="step-desc">Protected by your recruiter access code.</p>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="hr-access-code">Recruiter access code</label>
+                  <input id="hr-access-code" name="access_code" type="password" maxlength="64" required autocomplete="off" placeholder="Enter Hiring Manager code (judges &amp; team only)">
+                  <p class="note">Protects outbound screening calls. Practice Studio stays open with no code.</p>
+                </div>
+
+                <div class="pair">
+                  <div class="field">
+                    <label for="hr-organizer">Company or your name</label>
+                    <input id="hr-organizer" name="organizer_name" maxlength="50" required placeholder="Acme Cloud Recruiting">
+                    <p class="note">Spoken aloud in the call disclosure (up to 5 words, no periods).</p>
+                  </div>
+                  <div class="field">
+                    <label for="hr-role-input">Target role</label>
+                    <input id="hr-role-input" name="role" maxlength="100" required placeholder="Senior Data Scientist">
+                  </div>
+                </div>
+
+                <div class="pair">
+                  <div class="field">
+                    <label for="hr-round-select">Interview round</label>
+                    <select id="hr-round-select" name="round">
+                      <option value="recruiter">1. Recruiter Screen</option>
+                      <option value="technical" selected>2. Technical Deep Dive</option>
+                      <option value="bar_raiser">3. Bar Raiser</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="hr-style-select">Interviewer style</label>
+                    <select id="hr-style-select" name="difficulty">
+                      <option value="soft">Soft</option>
+                      <option value="hard" selected>Hard</option>
+                      <option value="tough">Tough</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="pair">
+                  <div class="field">
+                    <label for="hr-duration-select">Call length</label>
+                    <select id="hr-duration-select" name="duration_seconds">
+                      <option value="90">90 Seconds (Quick Drill)</option>
+                      <option value="300" selected>5 Minutes (Full Screen)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="hr-topics-input">Key skills / topics <span class="optional">optional</span></label>
+                    <input id="hr-topics-input" name="topics" maxlength="300" placeholder="Python, BigQuery, system design">
+                  </div>
+                </div>
               </div>
 
-              <div class="pair">
-                <div class="field">
-                  <label for="hr-organizer">Company or your name</label>
-                  <input id="hr-organizer" name="organizer_name" maxlength="50" required placeholder="Acme Cloud Recruiting">
-                  <p class="note">Spoken aloud in the call disclosure (up to 5 words, no periods).</p>
+              <div class="step-block step-block-last">
+                <div class="hr-associates-head">
+                  <h3 class="section-heading">Associates to Screen (<span id="hr-assoc-count">1</span> / 5)</h3>
+                  <button type="button" id="hr-add-associate-btn" class="tool-btn">+ Add Associate</button>
                 </div>
-                <div class="field">
-                  <label for="hr-role-input">Target role</label>
-                  <input id="hr-role-input" name="role" maxlength="100" required placeholder="Senior Data Scientist">
-                </div>
+                <div id="hr-associates-list" class="hr-associates-list"></div>
+
+                <label class="consent">
+                  <input type="checkbox" id="hr-consent" name="consent" required>
+                  <span>I confirm each listed associate gave permission to receive this automated, recorded AI screening call, and that recordings &amp; notes will be reviewed by a human.</span>
+                </label>
+
+                <button type="submit" id="hr-submit-btn" class="primary-btn">Schedule Screening Calls</button>
+                <p id="hr-form-message" class="status-banner" role="status" aria-live="polite" hidden></p>
               </div>
-
-              <div class="pair">
-                <div class="field">
-                  <label for="hr-round-select">Interview round</label>
-                  <select id="hr-round-select" name="round">
-                    <option value="recruiter">1. Recruiter Screen</option>
-                    <option value="technical" selected>2. Technical Deep Dive</option>
-                    <option value="bar_raiser">3. Bar Raiser</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="hr-style-select">Interviewer style</label>
-                  <select id="hr-style-select" name="difficulty">
-                    <option value="soft">Soft</option>
-                    <option value="hard" selected>Hard</option>
-                    <option value="tough">Tough</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="pair">
-                <div class="field">
-                  <label for="hr-duration-select">Call length</label>
-                  <select id="hr-duration-select" name="duration_seconds">
-                    <option value="90">90 Seconds (Quick Drill)</option>
-                    <option value="300" selected>5 Minutes (Full Screen)</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="hr-topics-input">Key skills / topics <span class="optional">optional</span></label>
-                  <input id="hr-topics-input" name="topics" maxlength="300" placeholder="Python, BigQuery, system design">
-                </div>
-              </div>
-
-              <div class="hr-associates-head">
-                <h2 class="section-heading">Associates to Screen (<span id="hr-assoc-count">1</span> / 5)</h2>
-                <button type="button" id="hr-add-associate-btn" class="tool-btn">+ Add Associate</button>
-              </div>
-              <div id="hr-associates-list" class="hr-associates-list"></div>
-
-              <label class="consent">
-                <input type="checkbox" id="hr-consent" name="consent" required>
-                <span>I confirm each listed associate gave permission to receive this automated, recorded AI screening call, and that recordings &amp; notes will be reviewed by a human.</span>
-              </label>
-
-              <button type="submit" id="hr-submit-btn" class="primary-btn">Schedule Screening Calls</button>
-              <p id="hr-form-message" class="status-banner" role="status" aria-live="polite" hidden></p>
             </form>
           </section>
 
-          <!-- Right: Live Pipeline Monitor & Hiring Manager Summary -->
+          <!-- Right: Live Pipeline Monitor & Hiring Manager Summary (scrolls normally) -->
           <div class="hr-sidebar">
-            <section class="glass-card">
+            <section class="surface-card">
               <div class="hr-pipeline-head">
                 <div>
                   <span class="pill pill-live">Live Monitor</span>
@@ -427,8 +523,8 @@
               </div>
             </section>
 
-            <section class="glass-card" id="hr-summary-card">
-              <div class="hero">
+            <section class="surface-card" id="hr-summary-card">
+              <div class="summary-head">
                 <span class="pill" id="hm-badge">Sample Preview · Updates Live After Call</span>
                 <h2>Hiring Manager Summary</h2>
                 <p class="p5-banner">AI-generated notes. Review the recording yourself before deciding.</p>
@@ -458,8 +554,69 @@
           </div>
         </div>
       </section>
+
+      <!-- ==================== HOW IT WORKS (ALWAYS VISIBLE OUTSIDE TABS) ==================== -->
+      <section id="how-it-works" class="info-band" aria-labelledby="how-heading">
+        <div class="section-intro">
+          <span class="eyebrow">How It Works</span>
+          <h2 id="how-heading">From resume to stereo coaching report in three steps</h2>
+          <p class="section-sub">Built on real-time Twilio Media Streams and Google Gemini Live — no browser microphone issues, no app installs.</p>
+        </div>
+
+        <div class="feature-strip">
+          <article class="feature-tile">
+            <div class="feat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </div>
+            <h3>01 · Real Phone Call</h3>
+            <p>~1.2s Twilio Media Streams + Gemini Live audio with instant barge-in and natural 8-second silence check-ins.</p>
+          </article>
+
+          <article class="feature-tile">
+            <div class="feat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            </div>
+            <h3>02 · Resume Claim Probing</h3>
+            <p>Anti-flattery rounds that verify technical ownership, grill real numbers, and spot internal inconsistencies before the call.</p>
+          </article>
+
+          <article class="feature-tile">
+            <div class="feat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </div>
+            <h3>03 · Instant Stereo Report</h3>
+            <p>Separate Left/Right audio tracks, clickable timestamped coaching clips, Authenticity &amp; Depth Signal, and one-click practice recording delete.</p>
+          </article>
+        </div>
+      </section>
     </main>
   </div>
+
+  <!-- ==================== PROFESSIONAL FOOTER & PRIVACY (ALWAYS VISIBLE) ==================== -->
+  <footer id="privacy" class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-col footer-brand">
+        <p class="footer-title">Twilio HirePrep AI</p>
+        <p class="footer-copy">Voice-first interview coaching and recruiter screening studio powered by Twilio Voice, Media Streams, Google Gemini Live, and Cloud Run.</p>
+      </div>
+      <div class="footer-col">
+        <p class="footer-heading">Privacy &amp; Data Handling</p>
+        <ul class="footer-list">
+          <li>Phone numbers are never stored in plain text (one-way hash for daily limits; Twilio keeps standard call logs).</li>
+          <li>Resume text expires after 24 hours; recordings &amp; reports auto-delete after 7 days.</li>
+          <li>One-click permanent delete is available immediately for your practice recording.</li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <p class="footer-heading">Fairness &amp; Human Review</p>
+        <ul class="footer-list">
+          <li>Evaluates technical depth, concrete evidence, and follow-up resilience only.</li>
+          <li>Never scores accents, pauses, or punctuality, and never auto-rejects candidates.</li>
+          <li>Twilio Voice AI Hackathon · Track 1</li>
+        </ul>
+      </div>
+    </div>
+  </footer>
 
   <!-- Phone Number Confirmation Modal -->
   <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>

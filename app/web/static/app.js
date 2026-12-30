@@ -96,7 +96,42 @@
       if (panel) panel.hidden = !selected;
     });
   }
-  tabs.forEach((t) => t.addEventListener("click", () => selectTab(t)));
+  function scrollBehavior() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  }
+
+  tabs.forEach((t) =>
+    t.addEventListener("click", () => {
+      selectTab(t);
+      window.scrollTo({ top: 0, behavior: "auto" });
+    })
+  );
+
+  // U2: Top CTA & Hero CTA switch to Practice Studio without resetting an active call.
+  const tabPractice = document.getElementById("tab-practice");
+  const navCtaBtn = document.getElementById("nav-cta-btn");
+  const heroStartBtn = document.getElementById("hero-start-btn");
+  function jumpToPracticeStudio() {
+    const behavior = scrollBehavior();
+    if (tabPractice) selectTab(tabPractice);
+    if (liveMission && !liveMission.hidden) {
+      liveMission.scrollIntoView({ behavior });
+    } else if (setupCard) {
+      setupCard.scrollIntoView({ behavior });
+      if (roleInput) roleInput.focus({ preventScroll: true });
+    }
+  }
+  if (navCtaBtn) navCtaBtn.addEventListener("click", jumpToPracticeStudio);
+  if (heroStartBtn) heroStartBtn.addEventListener("click", jumpToPracticeStudio);
+
+  // U3: Quick role preset chips fill #role and dispatch an input event so the brief updates.
+  document.querySelectorAll(".chip-btn[data-role]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      if (!roleInput) return;
+      roleInput.value = chip.dataset.role || "";
+      roleInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
 
   // --- Live Dossier Sync ---
   function syncBrief() {
@@ -292,7 +327,7 @@
     audioEl.currentTime = Math.max(0, startSec);
     audioEl.play().catch(() => {});
     clipIndicator.textContent = `Playing clip ${fmtTime(startSec)} – ${fmtTime(endSec)} · ${label}`;
-    audioDeck.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    audioDeck.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   }
 
   audioEl.addEventListener("timeupdate", () => {
@@ -491,7 +526,7 @@
           analyzingCard.hidden = true;
           missionBadge.textContent = "Report Ready";
           missionTitle.textContent = "Your Interview Coaching Report";
-          missionMessage.textContent = "Listen to your stereo recording above or click any moment below to replay that clip.";
+          missionMessage.textContent = "Listen to your stereo recording below or click any moment to replay that clip.";
           newSessionBtn.hidden = false;
           shouldContinue = false;
           const fullResp = await fetch(`/sessions/${sid}/report`);
@@ -709,6 +744,7 @@
       missionBadge.textContent = "Live Session";
       missionTitle.textContent = "Dialing your phone...";
       missionMessage.textContent = "Pick up and press 1 to start your AI practice interview.";
+      liveMission.scrollIntoView({ behavior: "auto" });
       stopPolling();
       pollSession(activeSessionId);
     } catch {
@@ -1022,7 +1058,7 @@
         li.textContent = "No notes generated for this call. Review the recording directly.";
         hmNotes.appendChild(li);
       }
-      document.getElementById("hr-summary-card").scrollIntoView({ behavior: "smooth" });
+      document.getElementById("hr-summary-card").scrollIntoView({ behavior: scrollBehavior() });
     } catch {
       // Ignore transient fetch errors
     }
